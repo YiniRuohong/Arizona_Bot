@@ -133,6 +133,9 @@ func (a *App) cvIndAbove(c *ui.Context, p *theme.Palette, ts *threadState) {
 	}
 	w.Children(func() {
 		generating := a.generating[id]
+		if t.epic != nil && t.epic.Exists {
+			a.cvEpicIndicator(c, p, id, t, generating)
+		}
 		if t.plan != nil && t.plan.Exists && t.plan.Progress.Total > 0 {
 			a.cvPlanWeave(c, p, t, generating)
 		}
