@@ -193,6 +193,7 @@ func (a *App) settingsData(c *ui.Context, p *theme.Palette) {
 		a.dataSConfigCard(c, p, st, dataSBriefSpec)
 	})
 	a.dataSExportDialog(c, p, st)
+	a.agentImportDialog(c, p, true)
 	a.dataSToaster(c, p)
 }
 
@@ -271,6 +272,11 @@ func (a *App) dataSManageCard(c *ui.Context, p *theme.Palette, st *dataSState) {
 			}
 			if big("dataS-import-btn", siDataUpload, T("settings.data.importData", "Import Data"), st.importing) {
 				a.dataSImport(st)
+			}
+			if a.agentImportAvailable() {
+				if big("dataS-agent-import-btn", siDataUpload, T("agentImport.button", "Import from Agents"), a.agentImport.importing) {
+					a.openAgentImportDialog(true)
+				}
 			}
 		})
 		a.ux25Reclaim(c, p) // ux25_reclaim.go

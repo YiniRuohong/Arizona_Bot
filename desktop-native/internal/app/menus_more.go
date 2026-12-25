@@ -300,6 +300,12 @@ func (a *App) pmContent(c *ui.Context, p *theme.Palette, open, retro bool) {
 	}
 	sep()
 	if a.client != nil {
+		if a.agentImportAvailable() {
+			if label := i18n.T("agentImport.menuItem", "Import from Local Agents..."); item(siDataUpload, label) {
+				done()
+				a.openAgentImportDialog(false)
+			}
+		}
 		if label := i18n.T("sidebar.trash.title", "Recently Deleted"); item(luTrash2, label) {
 			done()
 			a.palRun("action:recently-deleted", label)

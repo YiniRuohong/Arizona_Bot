@@ -99,7 +99,8 @@ type App struct {
 	y2Retries  map[string]*y2UpstreamRetry // per-thread live upstream retry status (y2_upstream_retry.go)
 	y2RetrySeq int                         // bumps on retry status change to cancel stale countdown ticks
 
-	memNote memNotice // why memory found nothing (memory_notice.go)
+	memNote     memNotice        // why memory found nothing (memory_notice.go)
+	agentImport agentImportState // local coding-agent conversation import dialog (agent_import_dialog.go)
 
 	backendErr string
 	bkOverdue  atomic.Bool // the backend's deadline passed (bk_wait.go)
