@@ -74,6 +74,16 @@ func (a *App) cvIndOnEvent(ev api.Event) {
 		}
 		t := a.cvIndThread(d.ThreadID)
 		t.plan, t.planAt = d.Snapshot, nowMs()
+	case "epic_update":
+		var d api.CVIndEpicUpdate
+		if json.Unmarshal(ev.Data, &d) != nil || d.ThreadID == "" {
+			return
+		}
+		if d.Snapshot != nil && d.Snapshot.Exists && d.Snapshot.OwnerThreadID != "" && d.Snapshot.OwnerThreadID != d.ThreadID {
+			return
+		}
+		t := a.cvIndThread(d.ThreadID)
+		t.epic, t.epicAt = d.Snapshot, nowMs()
 	case "recipe_ready":
 		var d struct {
 			ThreadID string              `json:"threadId"`

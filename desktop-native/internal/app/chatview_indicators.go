@@ -56,13 +56,19 @@ type cvIndT struct {
 
 	todoOpen, todoAll, todoSeen bool
 	planOpen, planAll, planSeen bool
+	epicOpen, epicAll, epicSeen bool
 
 	// The step each open list last brought into view ("" while closed).
-	todoAt, planStep string
+	todoAt, planStep, epicStep string
 
 	plan     *api.CVIndPlan
 	planAt   int64
 	planBusy bool
+
+	epic     *api.CVIndEpic
+	epicAt   int64
+	epicBusy bool
+	epicAct  bool
 
 	goal   *api.CVIndGoal
 	loop   *api.CVIndLoop
@@ -146,11 +152,30 @@ func (a *App) cvIndAbove(c *ui.Context, p *theme.Palette, ts *threadState) {
 // and the banners reset, and every source refetches.
 func (a *App) cvIndMount(id string, t *cvIndT) {
 	t.rt, t.hasRT = nil, false
-	t.todoSeen, t.planSeen = false, false
-	t.todoAt, t.planStep = "", ""
+	t.todoSeen, t.planSeen, t.epicSeen = false, false, false
+	t.todoAt, t.planStep, t.epicStep = "", "", ""
 	t.recipes, t.sugg, t.dlgOpen = nil, nil, false
+	a.cvIndFetchEpic(id, false)
 	a.cvIndFetchPlan(id, false)
 	a.cvBannerFetch(id)
+}
+
+func (a *App) cvIndFetchEpic(id string, force bool) {
+	t := a.cvIndThread(id)
+	if t.epicBusy || (!force && t.epicAt > 0 && nowMs()-t.epicAt < cvIndPlanDedupe.Milliseconds()) {
+		return
+	}
+	t.epicBusy = true
+	go func() {
+		ep, err := a.client.CVIndEpic(a.ctx, id)
+		a.update(func() {
+			t.epicBusy = false
+			if err != nil {
+				return
+			}
+			t.epic, t.epicAt = ep, nowMs()
+		})
+	}()
 }
 
 // ---- useThreadTodos ----
