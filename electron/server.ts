@@ -67,6 +67,8 @@ import imageSize from 'image-size';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { threadsJsonChunks } from './dataExportStream';
+import { createAlmaAgentImportDeps } from './agent-import/alma-deps';
+import { registerAgentImportRoutes } from './agent-import/routes';
 import { CHAT_WINDOWS_KEY, chatContextWindow, providerForChat } from './chat-context-window';
 import { chatFolderTargetError, moveChatFolder, SESSION_SCAFFOLD } from './chat-folder-project';
 import { app, BrowserWindow, powerMonitor } from './headless/electron-shim';
@@ -9731,6 +9733,10 @@ export class APIServer {
         // Data export/import routes
         this.app.get('/api/data/export', this.exportAllData.bind(this));
         this.app.post('/api/data/import', this.importAllData.bind(this));
+        registerAgentImportRoutes(
+            this.app,
+            createAlmaAgentImportDeps((event, payload) => this.broadcastThreadSync(event, payload))
+        );
         this.app.get('/api/data/storage', (_req, res) => {
             res.json({ bytes: databaseService.storageBytes() });
         });
