@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import readline from 'node:readline';
 
 export const HEAD_SCAN_BYTES = 32 * 1024;
 
@@ -22,11 +23,17 @@ export function readHeadLines(filePath: string, maxBytes: number = HEAD_SCAN_BYT
     }
 }
 
-export function readAllLines(filePath: string): string[] {
+export async function forEachLine(filePath: string, onLine: (line: string) => void): Promise<void> {
+    if (!fs.existsSync(filePath)) return;
+    const stream = fs.createReadStream(filePath, { encoding: 'utf8' });
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
     try {
-        return fs.readFileSync(filePath, 'utf8').split('\n');
-    } catch {
-        return [];
+        for await (const line of rl) {
+            onLine(line);
+        }
+    } finally {
+        rl.close();
+        stream.destroy();
     }
 }
 

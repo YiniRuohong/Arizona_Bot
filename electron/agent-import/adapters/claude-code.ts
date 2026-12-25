@@ -8,7 +8,7 @@ import type {
     ExternalToolCall,
     ExternalTurnItem,
 } from '../types';
-import { deriveTitle, readAllLines, readHeadLines, safeJsonParse, summarizeToolInput } from './jsonl-utils';
+import { deriveTitle, forEachLine, readHeadLines, safeJsonParse, summarizeToolInput } from './jsonl-utils';
 
 interface ClaudeRecord {
     type?: string;
@@ -119,20 +119,19 @@ function scanClaudeSummary(filePath: string): ExternalSessionSummary | null {
     };
 }
 
-function parseClaudeDetail(filePath: string): ExternalSessionDetail | null {
+async function parseClaudeDetail(filePath: string): Promise<ExternalSessionDetail | null> {
     const summary = scanClaudeSummary(filePath);
     if (!summary) return null;
 
-    const lines = readAllLines(filePath);
     const messages: ExternalTurnItem[] = [];
     const toolById = new Map<string, ExternalToolCall>();
     let model = summary.model;
     let cwd = summary.cwd;
     let firstUserText: string | undefined;
 
-    for (const line of lines) {
+    await forEachLine(filePath, line => {
         const rec = safeJsonParse<ClaudeRecord>(line);
-        if (!rec || rec.isSidechain) continue;
+        if (!rec || rec.isSidechain) return;
         if (rec.cwd && !cwd) cwd = rec.cwd;
 
         const ts = rec.timestamp || summary.updatedAt;
@@ -206,7 +205,7 @@ function parseClaudeDetail(filePath: string): ExternalSessionDetail | null {
                 });
             }
         }
-    }
+    });
 
     return {
         ...summary,

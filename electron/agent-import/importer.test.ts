@@ -219,6 +219,11 @@ describe('loopback guard and routes', () => {
             expect(denied.status).toBe(403);
 
             fakeRemoteAddr = '127.0.0.1';
+            const viaRelay = await fetch(`http://127.0.0.1:${port}/api/agent-import/sources`, {
+                headers: { 'x-alma-phone-proof': 'relay-token' },
+            });
+            expect(viaRelay.status).toBe(403);
+
             const ok = await fetch(`http://127.0.0.1:${port}/api/agent-import/sources`);
             expect(ok.status).toBe(200);
             const body = (await ok.json()) as { sources: unknown[] };

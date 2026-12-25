@@ -56,7 +56,8 @@ export class AgentImportRegistry {
                 sessions = await adapter.listSessions();
             }
         } catch {
-            sessions = [];
+            // Do not cache transient scan failures (e.g. SQLITE_BUSY) as 0 sessions.
+            return cached ?? { detected, sessions: [], fetchedAt: 0 };
         }
 
         const entry: CacheEntry = { detected, sessions, fetchedAt: now };

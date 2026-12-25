@@ -109,4 +109,35 @@ describe('AgentImportRegistry', () => {
         const claudeOnly = await registry.listSessions({ agent: 'claude-code', limit: 1 });
         expect(claudeOnly.map(s => s.sessionId)).toEqual(['c2']);
     });
+
+    it('does not cache failed adapter scans as empty for TTL', async () => {
+        let shouldFail = true;
+        const flaky: AgentSessionAdapter = {
+            id: 'minimax-code',
+            name: 'MiniMax Code',
+            defaultDataPath: '/mock/mm',
+            isAvailable: async () => true,
+            listSessions: async () => {
+                if (shouldFail) throw new Error('SQLITE_BUSY');
+                return [
+                    {
+                        agent: 'minimax-code',
+                        sessionId: 'm1',
+                        title: 'Recovered session',
+                        createdAt: '2026-12-25T10:00:00Z',
+                        updatedAt: '2026-12-25T11:00:00Z',
+                        sourcePath: '/mock/mm',
+                    },
+                ];
+            },
+            readSession: async () => null,
+        };
+
+        const registry = new AgentImportRegistry([flaky], 15_000);
+        expect(await registry.listSessions()).toEqual([]);
+
+        shouldFail = false;
+        const recovered = await registry.listSessions();
+        expect(recovered.map(s => s.sessionId)).toEqual(['m1']);
+    });
 });

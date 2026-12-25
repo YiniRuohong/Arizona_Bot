@@ -41,11 +41,11 @@ function msToIso(ms: number | null | undefined, fallback: string): string {
 
 function openReadOnly(dbPath: string): Database.Database | null {
     if (!fs.existsSync(dbPath)) return null;
+    const db = new Database(dbPath, { readonly: true, fileMustExist: true });
     try {
-        return new Database(dbPath, { readonly: true, fileMustExist: true });
-    } catch {
-        return null;
-    }
+        db.pragma('busy_timeout = 500');
+    } catch {}
+    return db;
 }
 
 export function createZCodeAdapter(
@@ -88,8 +88,6 @@ export function createZCodeAdapter(
                         sourcePath: dbPath,
                     };
                 });
-            } catch {
-                return [];
             } finally {
                 try {
                     db.close();

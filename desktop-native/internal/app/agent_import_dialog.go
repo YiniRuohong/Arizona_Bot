@@ -71,12 +71,16 @@ func (a *App) agentImportLoad(refresh bool) {
 	seq := st.reqSeq
 	st.loading = true
 	st.err = ""
+	agentFilter := st.agentFilter
+	if agentFilter == "" {
+		agentFilter = "all"
+	}
 	client := a.client
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		sources, err1 := client.AgentImportSources(ctx, refresh)
-		sessions, err2 := client.AgentImportSessions(ctx, "all", "", 300, refresh)
+		sessions, err2 := client.AgentImportSessions(ctx, agentFilter, "", 300, refresh)
 		a.update(func() {
 			if a.agentImport.reqSeq != seq {
 				return
@@ -285,14 +289,26 @@ func (a *App) agentImportDialog(c *ui.Context, p *theme.Palette, inSettings bool
 					btn := ui.ButtonBase(c.Key("ai-pill-"+id)).Height(24).Padding(0, 9).Radius(999).
 						Background(bg).AlignItems(ui.Center).Label(text)
 					if btn.Clicked() {
-						st.agentFilter = id
+						if st.agentFilter != id {
+							st.agentFilter = id
+							a.agentImportLoad(false)
+						}
 					}
 					btn.Children(func() {
 						ui.Text(c, text).FontSize(textXs).LineHeight(lhXs).FontWeight(500).TextColor(fg).MaxLines(1)
 					})
 				}
 
-				pill("all", T("agentImport.allSources", "All"), len(st.sessions))
+				totalCount := 0
+				for _, src := range st.sources {
+					if src.Detected {
+						totalCount += src.SessionCount
+					}
+				}
+				if totalCount == 0 {
+					totalCount = len(st.sessions)
+				}
+				pill("all", T("agentImport.allSources", "All"), totalCount)
 				for _, src := range st.sources {
 					if !src.Detected {
 						continue

@@ -15,7 +15,7 @@ function isValidAgentId(value: unknown): value is AgentId {
 
 export function registerAgentImportRoutes(app: express.Express, deps: ImporterDeps): void {
     const loopbackOnly: express.RequestHandler = (req, res, next) => {
-        if (!isLoopbackAddress(req.socket?.remoteAddress)) {
+        if (!isLoopbackAddress(req.socket?.remoteAddress) || req.headers['x-alma-phone-proof']) {
             res.status(403).json({ error: 'Agent import is restricted to local desktop loopback requests' });
             return;
         }

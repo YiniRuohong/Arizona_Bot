@@ -517,8 +517,16 @@ export class RelayE2EResponder {
                     : undefined;
             const body = whole ?? (streamed && !inProcess ? streamed : undefined);
 
-            const isLanQuery = method === 'GET' && (req.path || '').split('?')[0] === LAN_INFO_PATH;
+            const reqPathname = (req.path || '').split('?')[0];
+            const isAgentImportBlocked = reqPathname === '/api/agent-import' || reqPathname.startsWith('/api/agent-import/');
+            const isLanQuery = method === 'GET' && reqPathname === LAN_INFO_PATH;
             const response =
+                (isAgentImportBlocked
+                    ? new Response(JSON.stringify({ error: 'Agent import is restricted to local desktop loopback requests' }), {
+                          status: 403,
+                          headers: { 'content-type': 'application/json' },
+                      })
+                    : undefined) ??
                 (isLanQuery ? new Response(JSON.stringify(this.lan?.() ?? null), { headers: { 'content-type': 'application/json' } }) : undefined) ??
                 (inProcess ? (handleHandoffApprovalRequest(req.path, method, whole) ?? handleHandoffQuestionRequest(req.path, method, whole)) : undefined) ??
                 (await fetch(`${owner ?? `http://127.0.0.1:${this.localPort}`}${req.path}`, {

@@ -8,7 +8,7 @@ import type {
     ExternalToolCall,
     ExternalTurnItem,
 } from '../types';
-import { deriveTitle, readAllLines, readHeadLines, safeJsonParse, summarizeToolInput } from './jsonl-utils';
+import { deriveTitle, forEachLine, readHeadLines, safeJsonParse, summarizeToolInput } from './jsonl-utils';
 
 interface AntigravityRecord {
     source?: string;
@@ -86,19 +86,18 @@ function scanAntigravitySummary(sessionId: string, filePath: string): ExternalSe
     };
 }
 
-function parseAntigravityDetail(sessionId: string, filePath: string): ExternalSessionDetail | null {
+async function parseAntigravityDetail(sessionId: string, filePath: string): Promise<ExternalSessionDetail | null> {
     const summary = scanAntigravitySummary(sessionId, filePath);
     if (!summary) return null;
 
-    const lines = readAllLines(filePath);
     const messages: ExternalTurnItem[] = [];
     let model = summary.model;
     let cwd = summary.cwd;
     let firstUserText: string | undefined;
 
-    for (const line of lines) {
+    await forEachLine(filePath, line => {
         const rec = safeJsonParse<AntigravityRecord>(line);
-        if (!rec) continue;
+        if (!rec) return;
         const ts = rec.created_at || summary.updatedAt;
         if (rec.model) model = rec.model;
         if ((rec.cwd || rec.workspace) && !cwd) cwd = rec.cwd || rec.workspace;
@@ -131,7 +130,7 @@ function parseAntigravityDetail(sessionId: string, filePath: string): ExternalSe
                 messages.push({ role: 'assistant', text: '', toolCalls: [tc], timestamp: ts });
             }
         }
-    }
+    });
 
     return {
         ...summary,

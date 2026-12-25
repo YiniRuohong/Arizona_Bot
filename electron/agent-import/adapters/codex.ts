@@ -8,7 +8,7 @@ import type {
     ExternalToolCall,
     ExternalTurnItem,
 } from '../types';
-import { deriveTitle, extractTextContent, readAllLines, readHeadLines, safeJsonParse, summarizeToolInput } from './jsonl-utils';
+import { deriveTitle, extractTextContent, forEachLine, readHeadLines, safeJsonParse, summarizeToolInput } from './jsonl-utils';
 
 interface CodexLine {
     timestamp?: string;
@@ -85,7 +85,7 @@ function scanCodexSummary(filePath: string): ExternalSessionSummary | null {
     let firstUserText: string | undefined;
 
     if (filePath.endsWith('.jsonl')) {
-        const lines = readHeadLines(filePath);
+        const lines = readHeadLines(filePath, 128 * 1024);
         for (const line of lines) {
             const rec = safeJsonParse<CodexLine>(line);
             if (!rec) continue;
@@ -110,27 +110,29 @@ function scanCodexSummary(filePath: string): ExternalSessionSummary | null {
             }
         }
     } else {
-        // Legacy rollout-*.json format
-        try {
-            const raw = fs.readFileSync(filePath, 'utf8');
-            const parsed = JSON.parse(raw) as { session?: Record<string, unknown>; items?: Array<Record<string, unknown>> };
-            if (parsed.session) {
-                if (typeof parsed.session.id === 'string') sessionId = parsed.session.id;
-                if (typeof parsed.session.timestamp === 'string') createdAt = parsed.session.timestamp;
-            }
-            if (Array.isArray(parsed.items)) {
-                for (const item of parsed.items) {
-                    if (item.type === 'message' && item.role === 'user') {
-                        const text = extractTextContent(item.content);
-                        if (text && !isCodexSystemWrapper(text)) {
-                            firstUserText = text;
-                            break;
+        // Legacy rollout-*.json format: skip parsing oversized files during fast list scan
+        if (stat.size <= 5 * 1024 * 1024) {
+            try {
+                const raw = fs.readFileSync(filePath, 'utf8');
+                const parsed = JSON.parse(raw) as { session?: Record<string, unknown>; items?: Array<Record<string, unknown>> };
+                if (parsed.session) {
+                    if (typeof parsed.session.id === 'string') sessionId = parsed.session.id;
+                    if (typeof parsed.session.timestamp === 'string') createdAt = parsed.session.timestamp;
+                }
+                if (Array.isArray(parsed.items)) {
+                    for (const item of parsed.items) {
+                        if (item.type === 'message' && item.role === 'user') {
+                            const text = extractTextContent(item.content);
+                            if (text && !isCodexSystemWrapper(text)) {
+                                firstUserText = text;
+                                break;
+                            }
                         }
                     }
                 }
+            } catch {
+                return null;
             }
-        } catch {
-            return null;
         }
     }
 
@@ -190,7 +192,7 @@ function parseCodexPayloadItem(
     }
 }
 
-function parseCodexDetail(filePath: string): ExternalSessionDetail | null {
+async function parseCodexDetail(filePath: string): Promise<ExternalSessionDetail | null> {
     const summary = scanCodexSummary(filePath);
     if (!summary) return null;
 
@@ -200,10 +202,9 @@ function parseCodexDetail(filePath: string): ExternalSessionDetail | null {
     let model = summary.model;
 
     if (filePath.endsWith('.jsonl')) {
-        const lines = readAllLines(filePath);
-        for (const line of lines) {
+        await forEachLine(filePath, line => {
             const rec = safeJsonParse<CodexLine>(line);
-            if (!rec || !rec.payload || typeof rec.payload !== 'object') continue;
+            if (!rec || !rec.payload || typeof rec.payload !== 'object') return;
             const ts = rec.timestamp || summary.updatedAt;
             if (rec.type === 'session_meta') {
                 if (typeof rec.payload.cwd === 'string' && !cwd) cwd = rec.payload.cwd;
@@ -214,7 +215,7 @@ function parseCodexDetail(filePath: string): ExternalSessionDetail | null {
             } else if (rec.type === 'response_item') {
                 parseCodexPayloadItem(rec.payload, ts, messages, toolByCallId);
             }
-        }
+        });
     } else {
         try {
             const raw = fs.readFileSync(filePath, 'utf8');

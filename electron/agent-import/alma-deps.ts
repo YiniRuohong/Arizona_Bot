@@ -1,20 +1,31 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { pickAutomatedTurnModel } from '../automated-turn-model';
 import { databaseService } from '../database-sqlite';
-import type { ImporterDeps, PersistImportedThreadInput } from './importer';
+import type { ImporterDeps, PersistImportedThreadInput, WorkspaceCandidate } from './importer';
 import { AgentImportRegistry } from './registry';
 import type { AgentId } from './types';
 
 function readImportedMapFromDb(): Map<string, string> {
     const map = new Map<string, string>();
     try {
-        const threads = databaseService.getAllThreads();
-        for (const t of threads) {
-            const imp = t.metadata?.importedFrom;
-            if (imp && typeof imp.agent === 'string' && typeof imp.sessionId === 'string') {
-                const key = AgentImportRegistry.importKey(imp.agent as AgentId, imp.sessionId);
+        const sqlite = databaseService.getSqlite();
+        if (!sqlite) return map;
+        const rows = sqlite
+            .prepare(
+                `SELECT id,
+                        json_extract(metadata, '$.importedFrom.agent') AS agent,
+                        json_extract(metadata, '$.importedFrom.sessionId') AS sessionId
+                 FROM chat_threads
+                 WHERE json_extract(metadata, '$.importedFrom.sessionId') IS NOT NULL
+                 ORDER BY updated_at DESC`
+            )
+            .all() as Array<{ id: string; agent: string | null; sessionId: string | null }>;
+        for (const r of rows) {
+            if (r.agent && r.sessionId) {
+                const key = AgentImportRegistry.importKey(r.agent as AgentId, r.sessionId);
                 if (!map.has(key)) {
-                    map.set(key, t.id);
+                    map.set(key, r.id);
                 }
             }
         }
@@ -22,6 +33,37 @@ function readImportedMapFromDb(): Map<string, string> {
         // Ignore if db is not ready
     }
     return map;
+}
+
+function readRecentThreadModels(): Array<string | null> {
+    try {
+        const sqlite = databaseService.getSqlite();
+        if (!sqlite) return [];
+        const rows = sqlite
+            .prepare(
+                `SELECT model FROM chat_threads
+                 WHERE model IS NOT NULL AND trim(model) <> ''
+                 ORDER BY updated_at DESC
+                 LIMIT 20`
+            )
+            .all() as Array<{ model: string | null }>;
+        return rows.map(r => r.model);
+    } catch {
+        return [];
+    }
+}
+
+function findWorkspacePreferActive(resolvedPath: string): WorkspaceCandidate | undefined {
+    const all = databaseService.getAllWorkspaces({
+        includeHiddenTemporary: true,
+        includeWorktrees: true,
+        includeArchived: true,
+    });
+    const matches = all.filter(w => !w.remoteHostId && path.resolve(w.path) === resolvedPath);
+    if (matches.length === 0) return undefined;
+    // Prefer an active, non-temporary workspace if multiple rows share the same path.
+    const active = matches.find(w => !w.archivedAt && !w.isTemporary);
+    return active ?? matches[0];
 }
 
 async function resolveDefaultAlmaModel(): Promise<string | null> {
@@ -50,7 +92,7 @@ async function resolveDefaultAlmaModel(): Promise<string | null> {
 
         const pick = await pickAutomatedTurnModel({
             defaultModel,
-            recentThreadModels: () => databaseService.getAllThreads().slice(0, 20).map(t => t.model),
+            recentThreadModels: readRecentThreadModels,
             enabledModels: () => enabledModels,
             resolveUnprefixed: modelId => enabledModels.find(em => em.endsWith(`:${modelId}`)) ?? null,
         });
@@ -130,7 +172,7 @@ export function createAlmaAgentImportDeps(
         registry,
         getImportedMap: readImportedMapFromDb,
         resolveDefaultModel: resolveDefaultAlmaModel,
-        findWorkspaceByPath: resolvedPath => databaseService.getWorkspaceByPath(resolvedPath, null),
+        findWorkspaceByPath: findWorkspacePreferActive,
         createWorkspace: data => databaseService.createWorkspace({ path: data.path, name: data.name }),
         persistImportedThread: persistImportedThreadAtomic,
         broadcast,
