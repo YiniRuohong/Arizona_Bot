@@ -1,3 +1,4 @@
+import os from 'node:os';
 import type { WebSocket } from 'ws';
 import { capturePage, commandSchema, type Action, type Command } from './actions';
 import { GoalState, runGoal, type Planner, type TaskProgress } from './agent';
@@ -5,8 +6,9 @@ import { LiveFrames, send, viewerInput } from './live';
 import { BrowserIssue } from './observe';
 import { BrowserSession, hasConfiguredEndpoint, launchBrowser, resolveConfiguredEndpoint, type CloudConfig } from './session';
 
-const IDLE_MS = 30 * 60 * 1000;
-const MAX_SESSIONS = 4;
+const LOW_MEM_HOST = os.totalmem() <= 8 * 1024 * 1024 * 1024;
+const IDLE_MS = Math.max(60_000, Number(process.env.ALMA_CLOUD_BROWSER_IDLE_MS) || (LOW_MEM_HOST ? 10 * 60 * 1000 : 30 * 60 * 1000));
+const MAX_SESSIONS = Math.max(1, Math.min(8, Number(process.env.ALMA_CLOUD_BROWSER_MAX_SESSIONS) || (LOW_MEM_HOST ? 2 : 4)));
 const busy = () => new BrowserIssue('This browser is busy. Check status before issuing another command.', 'BUSY');
 const paused = () => new BrowserIssue('The user has control. Wait for them to return control in Cloud Browser.', 'PAUSED');
 
@@ -109,7 +111,7 @@ class Room {
         if (this.stopping) throw busy();
         if (this.starting) return this.starting;
         if (this.session) return this.session;
-        if (!this.canLaunch()) throw new BrowserIssue('Stop another cloud browser first. Four sessions are active.', 'SESSION_LIMIT');
+        if (!this.canLaunch()) throw new BrowserIssue(`Stop another cloud browser first. ${MAX_SESSIONS} sessions are active.`, 'SESSION_LIMIT');
         this.starting = this.launch();
         this.changed();
         try {

@@ -64,7 +64,6 @@ import { webWasmHandler } from './web-wasm';
 import crypto from 'crypto';
 import { autoDeviceName, macDisplayName, mobilePairingKey, setCustomDeviceName, stableDeviceId } from './mobile-identity';
 import imageSize from 'image-size';
-import JSZip from 'jszip';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { threadsJsonChunks } from './dataExportStream';
@@ -77,7 +76,6 @@ import { ORIGIN_REFUSED, checkRequest, originGuard } from './origin-guard';
 import { forwardToUpdateNativeHost, hasUpdateNativeHost, isLoopbackAddress, registerUpdateNativeHost } from './update-native-host';
 import { captureViaNativeHost, registerCaptureNativeHost } from './window-capture-native-host';
 import { resolveUvPath, resolvePythonPath, hasSystemPython, ensurePython, ensureVenv, hasVenvDeps } from './tts-python';
-import mammoth from 'mammoth';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
@@ -14971,6 +14969,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     const decoded = decodeDataUrl(dataStr);
                     if (decoded) {
                         try {
+                            const mammoth = await import('mammoth');
                             const result = await mammoth.extractRawText({ buffer: decoded.data });
                             const prefix = filename ? `[File: ${filename}]\n` : '';
                             newContent.push({ type: 'text', text: prefix + result.value } as TextPart);
@@ -46282,6 +46281,7 @@ Return a JSON array of 4-5 suggestion strings.`;
             const shouldInclude = (key: string) => exportAll || includeSet.has(key);
 
             // Create ZIP using JSZip (more reliable than archiver for in-memory generation)
+            const { default: JSZip } = await import('jszip');
             const zip = new JSZip();
 
             // Add manifest file

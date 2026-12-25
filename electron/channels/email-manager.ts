@@ -15,9 +15,16 @@
 import path from 'path';
 import fs from 'fs';
 import { app } from '../headless/electron-shim';
-import { ImapFlow } from 'imapflow';
-import { simpleParser, type AddressObject } from 'mailparser';
-import nodemailer from 'nodemailer';
+import type { ImapFlow as ImapFlowClient } from 'imapflow';
+import type { AddressObject } from 'mailparser';
+
+// Lazy-load heavy email protocol stacks (~2.9MB bundled) only when an email account is used.
+const loadImapFlow = async () => (await import('imapflow')).ImapFlow;
+const loadSimpleParser = async () => (await import('mailparser')).simpleParser;
+const loadNodemailer = async () => {
+    const mod = await import('nodemailer');
+    return 'default' in mod ? mod.default : mod;
+};
 import { databaseService, type EmailAccount, type InboxItem } from '../database-sqlite';
 
 export interface InboxAttachment {
@@ -70,7 +77,7 @@ function addressList(a: AddressObject | AddressObject[] | undefined): string[] {
 }
 
 class EmailAccountRunner {
-    private client: ImapFlow | null = null;
+    private client: ImapFlowClient | null = null;
     private stopped = false;
     private reconnectDelay = RECONNECT_BASE_MS;
     private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -110,6 +117,7 @@ class EmailAccountRunner {
             const account = this.account();
             if (!account || !account.enabled) return;
             try {
+                const ImapFlow = await loadImapFlow();
                 const client = new ImapFlow({
                     host: account.imapHost,
                     port: account.imapPort,
@@ -156,6 +164,7 @@ class EmailAccountRunner {
             // No live connection — one-shot connect.
             const account = this.account();
             if (!account) return 0;
+            const ImapFlow = await loadImapFlow();
             const oneShot = new ImapFlow({
                 host: account.imapHost,
                 port: account.imapPort,
@@ -177,7 +186,7 @@ class EmailAccountRunner {
         }
     }
 
-    private async ingestNew(client: ImapFlow): Promise<number> {
+    private async ingestNew(client: ImapFlowClient): Promise<number> {
         const account = this.account();
         if (!account) return 0;
         const mailbox = client.mailbox;
@@ -232,7 +241,8 @@ class EmailAccountRunner {
         return ingested;
     }
 
-    private connect(account: EmailAccount): ImapFlow {
+    private async connect(account: EmailAccount): Promise<ImapFlowClient> {
+        const ImapFlow = await loadImapFlow();
         return new ImapFlow({
             host: account.imapHost,
             port: account.imapPort,
@@ -254,7 +264,7 @@ class EmailAccountRunner {
         const res: UnreadResult = { folder, unread: 0, ingested: 0 };
         if (!account) return res;
         const n = Math.min(limit > 0 ? limit : DEFAULT_UNREAD, MAX_UNREAD);
-        const client = this.connect(account);
+        const client = await this.connect(account);
         try {
             await client.connect();
             try {
@@ -283,7 +293,7 @@ class EmailAccountRunner {
     async folders(): Promise<MailFolder[]> {
         const account = this.account();
         if (!account) return [];
-        const client = this.connect(account);
+        const client = await this.connect(account);
         try {
             await client.connect();
             const list = await client.list({ statusQuery: { messages: true, unseen: true } });
@@ -297,6 +307,7 @@ class EmailAccountRunner {
 
     /** Returns the new inbox item, or null when this message was already ingested. */
     private async storeMessage(account: EmailAccount, uid: number, source: Buffer, opt: { dir?: string; backfill?: boolean } = {}): Promise<InboxItem | null> {
+        const simpleParser = await loadSimpleParser();
         const parsed = await simpleParser(source);
         const messageId = parsed.messageId ?? `uid-${uid}@${account.imapHost}`;
         if (databaseService.hasInboxItemByMessageId(account.id, messageId)) return null;
@@ -396,6 +407,7 @@ export function newMailNotificationCopy(locale: string, accountName: string, mai
  */
 export async function parseMailForGo(source: Buffer): Promise<Record<string, unknown>> {
     try {
+        const simpleParser = await loadSimpleParser();
         const parsed = await simpleParser(source);
         return {
             messageId: parsed.messageId ?? null,
@@ -525,6 +537,7 @@ class EmailChannelManager {
     ): Promise<{ imap: boolean; smtp: boolean; error?: string }> {
         const result = { imap: false, smtp: false, error: undefined as string | undefined };
         try {
+            const ImapFlow = await loadImapFlow();
             const client = new ImapFlow({
                 host: input.imapHost,
                 port: input.imapPort,
@@ -539,6 +552,7 @@ class EmailChannelManager {
             result.error = `IMAP: ${err instanceof Error ? err.message : String(err)}`;
         }
         try {
+            const nodemailer = await loadNodemailer();
             const transporter = nodemailer.createTransport({
                 host: input.smtpHost,
                 port: input.smtpPort,
@@ -558,6 +572,7 @@ class EmailChannelManager {
     async send(accountId: string, draft: MailDraft): Promise<{ messageId: string }> {
         const account = databaseService.getEmailAccountById(accountId);
         if (!account) throw new Error('Email account not found');
+        const nodemailer = await loadNodemailer();
         const transporter = nodemailer.createTransport({
             host: account.smtpHost,
             port: account.smtpPort,

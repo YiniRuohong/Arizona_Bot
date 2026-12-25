@@ -15,7 +15,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { createRaftAgent, type RaftAgent, type RaftMessage, type RaftStateStore } from '@botiverse/raft-sdk/agent';
+import type { RaftAgent, RaftMessage, RaftStateStore } from '@botiverse/raft-sdk/agent';
 import { channelMappingService, getWorkspaceIdForChannel } from './channel-mapping';
 import { findTopLevelAssistantRow } from './bridgeEvents';
 import { databaseService } from '../database-sqlite';
@@ -158,6 +158,7 @@ export class RaftBridge {
         this.abort = new AbortController();
         const serverUrl = this.settings.serverUrl?.trim() || RAFT_DEFAULT_SERVER_URL;
         this.status = new RaftStatusReporter(serverUrl, credential, undefined, log);
+        const { createRaftAgent } = await import('@botiverse/raft-sdk/agent');
         this.raft = createRaftAgent({
             serverUrl,
             credential,

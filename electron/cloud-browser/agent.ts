@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { z } from 'zod';
 import { actionSchema, capturePage, type Action, type Command } from './actions';
 import { BrowserIssue } from './observe';
@@ -195,8 +196,9 @@ export async function runGoal(
         const label = choice.op === 'click_at'
             ? `click (${Math.round(choice.x)},${Math.round(choice.y)})`
             : control ? `${choice.op} ${control.role} ${control.name}` : choice.op;
-        // Ignore the freshly allocated refs when detecting a stalled loop.
-        const fingerprint = JSON.stringify([view.url, view.text, label, { ...choice, target: control && view.controls.indexOf(control) }]);
+        // Hash view.text so attempted doesn't retain 12KB raw page copies per step.
+        const textDigest = crypto.createHash('sha1').update(view.text).digest('hex');
+        const fingerprint = JSON.stringify([view.url, textDigest, label, { ...choice, target: control && view.controls.indexOf(control) }]);
         if (attempted.has(fingerprint) && !['scroll', 'wait'].includes(choice.op)) {
             goal.consecutiveFailures++;
             history.push({ action: label, result: 'Already tried on this page. Do not repeat. Check a different control or hand off.' });

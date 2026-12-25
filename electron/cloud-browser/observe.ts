@@ -26,11 +26,20 @@ function scanFrame(limit: number) {
             checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button', reset: 'button', search: 'searchbox', number: 'spinbutton', range: 'slider',
         };
         const role = el.getAttribute('role') || roles[el.tagName] || (input ? inputRoles[type] || 'textbox' : el.isContentEditable ? 'textbox' : 'clickable');
-        const labelled = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => el.ownerDocument.getElementById(id)?.textContent).join(' ').trim();
-        const label = field ? Array.from(el.labels || []).map(l => l.innerText).join(' ').trim() : '';
-        const caption = input && role === 'button' ? el.value : !field && !el.isContentEditable ? el.innerText : '';
-        const name = (labelled || el.getAttribute('aria-label') || label || caption || el.getAttribute('placeholder') || el.title || el.getAttribute('name') || '')
-            .replace(/\s+/g, ' ').trim().slice(0, 160);
+        const labelledIds = el.getAttribute('aria-labelledby');
+        const labelled = labelledIds
+            ? labelledIds.split(/\s+/).map(id => el.ownerDocument.getElementById(id)?.textContent).join(' ').trim()
+            : '';
+        // Short-circuit before reading innerText to avoid unnecessary layout reflows.
+        const rawName = labelled
+            || el.getAttribute('aria-label')
+            || (field && el.labels?.length ? Array.from(el.labels).map(l => l.textContent || '').join(' ').trim() : '')
+            || (input && role === 'button' ? el.value : !field && !el.isContentEditable ? (el.innerText || el.textContent || '') : '')
+            || el.getAttribute('placeholder')
+            || el.title
+            || el.getAttribute('name')
+            || '';
+        const name = rawName.replace(/\s+/g, ' ').trim().slice(0, 160);
         const secret = type === 'password' || /password|one-time-code|cc-/.test(el.getAttribute('autocomplete') || '') || /密码|验证码|passcode|verification code/i.test(name);
         return {
             role, name,
@@ -42,14 +51,32 @@ function scanFrame(limit: number) {
         };
     },
     visit(root: Document | ShadowRoot) {
-        for (const node of root.querySelectorAll('*')) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+            acceptNode(node) {
+                if (!(node instanceof HTMLElement)) return NodeFilter.FILTER_SKIP;
+                // Reject inert / aria-hidden subtrees in O(1) without descending.
+                if (node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true') {
+                    return NodeFilter.FILTER_REJECT;
+                }
+                if (node.shadowRoot || node.matches(selector)) return NodeFilter.FILTER_ACCEPT;
+                return NodeFilter.FILTER_SKIP;
+            },
+        });
+        let current = walker.nextNode() as HTMLElement | null;
+        while (current) {
             if (nodes.length >= limit) return;
-            if (node.shadowRoot) scan.visit(node.shadowRoot);
-            if (!(node instanceof HTMLElement) || !node.matches(selector)) continue;
-            if (node.matches('[type=hidden],[inert], [role=none], [role=presentation]') || node.closest('[inert],[aria-hidden=true]')) continue;
-            const rect = node.getBoundingClientRect();
-            if (!rect.width || !rect.height || !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
-            nodes.push(node);
+            if (current.shadowRoot) scan.visit(current.shadowRoot);
+            if (nodes.length >= limit) return;
+            if (
+                current.matches(selector)
+                && !current.matches('[type=hidden],[role=none],[role=presentation]')
+            ) {
+                const rect = current.getBoundingClientRect();
+                if (rect.width && rect.height && current.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+                    nodes.push(current);
+                }
+            }
+            current = walker.nextNode() as HTMLElement | null;
         }
     },
     };
@@ -98,28 +125,63 @@ export class PageObserver {
         const text: string[] = [];
         let title = '';
         let truncated = frames.length > 12;
-        for (const [idx, frame] of frames.slice(0, 12).entries()) {
-            const remaining = 180 - controls.length;
-            if (!remaining) break;
-            try {
-                const scan = await frame.evaluateHandle(scanFrame, remaining);
+        const selected = frames.slice(0, 12);
+        if (selected.length === 0) {
+            return { url: page.url(), title, text: '', controls, truncated };
+        }
+
+        // Snapshot main frame first so navigation errors fail fast.
+        try {
+            const mainScan = await selected[0].evaluateHandle(scanFrame, 180);
+            this.scans.push(mainScan);
+            const result = await mainScan.evaluate(s => s.summary);
+            title = result.title;
+            text.push(result.text);
+            truncated ||= result.controls.length === 180 || result.text.length === 12000;
+            for (const [index, row] of result.controls.entries()) {
+                const control = { ref: `e${++this.seq}`, frame: 0, ...row };
+                this.targets.set(control.ref, { scan: mainScan, index, frame: selected[0], control });
+                controls.push(control);
+            }
+        } catch {
+            throw stale();
+        }
+
+        // Snapshot sub-frames concurrently to avoid sequential CDP round-trips over remote links.
+        const remainingAfterMain = 180 - controls.length;
+        if (selected.length > 1 && remainingAfterMain > 0) {
+            const subResults = await Promise.allSettled(
+                selected.slice(1).map(async (frame, offset) => {
+                    const scan = await frame.evaluateHandle(scanFrame, remainingAfterMain);
+                    const result = await scan.evaluate(s => s.summary);
+                    return { idx: offset + 1, frame, scan, result };
+                }),
+            );
+            for (const settled of subResults) {
+                if (settled.status !== 'fulfilled') {
+                    // An ad frame may disappear while it is being read.
+                    truncated = true;
+                    continue;
+                }
+                const { idx, frame, scan, result } = settled.value;
+                const remaining = 180 - controls.length;
+                if (remaining <= 0) {
+                    void scan.dispose().catch(() => {});
+                    if (result.controls.length > 0 || result.text.length > 0) truncated = true;
+                    continue;
+                }
                 this.scans.push(scan);
-                const result = await scan.evaluate(s => s.summary);
-                if (idx === 0) title = result.title;
                 text.push(result.text);
-                truncated ||= result.controls.length === remaining || result.text.length === 12000;
-                for (const [index, row] of result.controls.entries()) {
+                const slice = result.controls.slice(0, remaining);
+                truncated ||= result.controls.length > remaining || result.controls.length === remainingAfterMain || result.text.length === 12000;
+                for (const [index, row] of slice.entries()) {
                     const control = { ref: `e${++this.seq}`, frame: idx, ...row };
                     this.targets.set(control.ref, { scan, index, frame, control });
                     controls.push(control);
                 }
-            } catch {
-                // An ad frame may disappear while it is being read. Never return
-                // the next page's URL alongside a stale main frame's controls.
-                if (idx === 0 || !this.scans.length) throw stale();
-                truncated = true;
             }
         }
+
         const content = text.join('\n');
         return { url: page.url(), title, text: content.slice(0, 12000), controls, truncated: truncated || content.length > 12000 };
     }

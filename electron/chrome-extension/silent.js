@@ -29,11 +29,20 @@ function pageObserveFn(limit) {
     const roles = { A: "link", BUTTON: "button", SELECT: "combobox", TEXTAREA: "textbox", SUMMARY: "button" };
     const inputRoles = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", search: "searchbox", number: "spinbutton", range: "slider" };
     const role = el.getAttribute("role") || roles[el.tagName] || (input ? inputRoles[type] || "textbox" : el.isContentEditable ? "textbox" : "clickable");
-    const labelled = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map((id) => el.ownerDocument.getElementById(id)?.textContent).join(" ").trim();
-    const label = field ? Array.from(el.labels || []).map((l) => l.innerText).join(" ").trim() : "";
-    const caption = input && role === "button" ? el.value : !field && !el.isContentEditable ? el.innerText : "";
-    const name = (labelled || el.getAttribute("aria-label") || label || caption || el.getAttribute("placeholder") || el.title || el.getAttribute("name") || "")
-      .replace(/\s+/g, " ").trim().slice(0, 140);
+    const labelledIds = el.getAttribute("aria-labelledby");
+    const labelled = labelledIds
+      ? labelledIds.split(/\s+/).map((id) => el.ownerDocument.getElementById(id)?.textContent).join(" ").trim()
+      : "";
+    // Short-circuit before reading innerText to avoid unnecessary layout reflows.
+    const rawName = labelled
+      || el.getAttribute("aria-label")
+      || (field && el.labels?.length ? Array.from(el.labels).map((l) => l.textContent || "").join(" ").trim() : "")
+      || (input && role === "button" ? el.value : !field && !el.isContentEditable ? (el.innerText || el.textContent || "") : "")
+      || el.getAttribute("placeholder")
+      || el.title
+      || el.getAttribute("name")
+      || "";
+    const name = rawName.replace(/\s+/g, " ").trim().slice(0, 140);
     const secret = type === "password" || /password|one-time-code|cc-/.test(el.getAttribute("autocomplete") || "") || /密码|验证码|passcode|verification code/i.test(name);
     return {
       role,
@@ -46,15 +55,31 @@ function pageObserveFn(limit) {
     };
   };
   const visit = (root) => {
-    for (const node of root.querySelectorAll("*")) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+      acceptNode(node) {
+        if (!(node instanceof HTMLElement)) return NodeFilter.FILTER_SKIP;
+        if (node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true") {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (node.shadowRoot || node.matches(selector)) return NodeFilter.FILTER_ACCEPT;
+        return NodeFilter.FILTER_SKIP;
+      },
+    });
+    let current = walker.nextNode();
+    while (current) {
       if (nodes.length >= limit) return;
-      if (node.shadowRoot) visit(node.shadowRoot);
-      if (!(node instanceof HTMLElement) || !node.matches(selector)) continue;
-      if (node.matches("[type=hidden],[inert],[role=none],[role=presentation]") || node.closest("[inert],[aria-hidden=true]")) continue;
-      const rect = node.getBoundingClientRect();
-      if (!rect.width || !rect.height) continue;
-      if (typeof node.checkVisibility === "function" && !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
-      nodes.push(node);
+      if (current.shadowRoot) visit(current.shadowRoot);
+      if (nodes.length >= limit) return;
+      if (
+        current.matches(selector)
+        && !current.matches("[type=hidden],[role=none],[role=presentation]")
+      ) {
+        const rect = current.getBoundingClientRect();
+        if (rect.width && rect.height && (typeof current.checkVisibility !== "function" || current.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) {
+          nodes.push(current);
+        }
+      }
+      current = walker.nextNode();
     }
   };
   visit(document);

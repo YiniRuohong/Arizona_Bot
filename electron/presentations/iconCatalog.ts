@@ -6,7 +6,11 @@ export interface PresentationIconResult {
     keywords: string[];
 }
 
-const iconNames = Object.keys(lucideIcons.icons).sort();
+let cachedIconNames: string[] | undefined;
+function getIconNames(): string[] {
+    cachedIconNames ??= Object.keys(lucideIcons.icons).sort();
+    return cachedIconNames;
+}
 
 function tokens(value: string): string[] {
     return value
@@ -24,13 +28,16 @@ let codeUnitOrder: boolean | undefined;
  * when this holds (it can fail under a tailored locale, e.g. Danish "aa").
  */
 export function presentationIconOrderIsCodeUnitOrder(): boolean {
-    codeUnitOrder ??= iconNames.every((name, i) => i === 0 || iconNames[i - 1].localeCompare(name) < 0);
+    if (codeUnitOrder === undefined) {
+        const names = getIconNames();
+        codeUnitOrder = names.every((name, i) => i === 0 || names[i - 1].localeCompare(name) < 0);
+    }
     return codeUnitOrder;
 }
 
 export function findPresentationIcons(query: string, limit = 24): PresentationIconResult[] {
     const queryTokens = tokens(query);
-    return iconNames
+    return getIconNames()
         .map(name => {
             const nameTokens = tokens(name);
             const score = queryTokens.length

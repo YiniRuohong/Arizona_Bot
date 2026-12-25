@@ -69,6 +69,20 @@ export async function launchBrowser(config: CloudConfig, thread: string): Promis
         const context = await chromium.launchPersistentContext(profileDir, {
             ...options, executablePath: config.executablePath, headless: true, timeout: 15000,
             handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+            // Lightweight headless flags to lower RAM/CPU usage and avoid /dev/shm OOM on low-spec hosts.
+            args: [
+                '--disable-dev-shm-usage',
+                '--disable-extensions',
+                '--disable-background-networking',
+                '--disable-default-apps',
+                '--disable-sync',
+                '--disable-translate',
+                '--disable-component-update',
+                '--metrics-recording-only',
+                '--no-first-run',
+                '--mute-audio',
+                '--renderer-process-limit=4',
+            ],
         });
         return { context, profileDir };
     } catch {

@@ -14,6 +14,7 @@ export class LiveFrames {
     private viewers = new Map<WebSocket, { flow: FrameFlow; pending?: string; sentAt?: number }>();
     private page?: Page;
     private cast?: CDPSession;
+    private pendingCastAck?: { cdp: CDPSession; sessionId: number; timer: ReturnType<typeof setTimeout> };
     private seq = 0;
     private last?: string;
     private generation = 0;
@@ -22,6 +23,21 @@ export class LiveFrames {
     private manualQuality = false;
     private rttMs = 0;
     private lastAdaptAt = 0;
+
+    private flushCastAck() {
+        const pending = this.pendingCastAck;
+        if (!pending) return;
+        this.pendingCastAck = undefined;
+        clearTimeout(pending.timer);
+        void pending.cdp.send('Page.screencastFrameAck', { sessionId: pending.sessionId }).catch(() => {});
+    }
+
+    private clearCastAck() {
+        const pending = this.pendingCastAck;
+        if (!pending) return;
+        this.pendingCastAck = undefined;
+        clearTimeout(pending.timer);
+    }
 
     get size() { return this.viewers.size; }
 
@@ -99,13 +115,15 @@ export class LiveFrames {
         this.flush(ws);
     }
 
-    private flush(ws: WebSocket) {
+    private flush(ws: WebSocket): boolean {
         const viewer = this.viewers.get(ws);
-        if (!viewer?.pending || ws.readyState !== ws.OPEN || !viewer.flow.canSend(ws.bufferedAmount)) return;
+        if (!viewer?.pending || ws.readyState !== ws.OPEN || !viewer.flow.canSend(ws.bufferedAmount)) return false;
         viewer.sentAt = Date.now();
         viewer.flow.noteSent(this.seq, viewer.pending.length);
         ws.send(viewer.pending);
         viewer.pending = undefined;
+        this.flushCastAck();
+        return true;
     }
 
     show(page: Page | undefined) {
@@ -118,6 +136,7 @@ export class LiveFrames {
             v.pending = undefined;
             v.flow.pause();
         }
+        this.clearCastAck();
         const previous = this.cast;
         this.cast = undefined;
         void previous?.detach().catch(() => {});
@@ -133,19 +152,34 @@ export class LiveFrames {
         if (generation !== this.generation) return cdp.detach();
         this.cast = cdp;
         let painted = false;
-        const frame = (data: string) => {
-            if (generation !== this.generation) return;
+        const frame = (data: string): boolean => {
+            if (generation !== this.generation) return false;
             painted = true;
             const size = page.viewportSize();
             this.last = JSON.stringify({ type: 'frame', data, ...size, seq: ++this.seq });
+            let delivered = false;
             for (const [ws, viewer] of this.viewers) {
                 viewer.pending = this.last;
-                this.flush(ws);
+                if (this.flush(ws)) delivered = true;
             }
+            return delivered;
         };
         cdp.on('Page.screencastFrame', event => {
-            void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {});
-            frame(event.data);
+            const delivered = frame(event.data);
+            if (delivered || this.viewers.size === 0) {
+                this.clearCastAck();
+                void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {});
+            } else {
+                // Defer ACK while all viewers are backpressured so Chromium pauses encoding
+                // until a viewer drains, with a bounded fallback timer to prevent stalls.
+                this.clearCastAck();
+                const timer = setTimeout(() => {
+                    if (this.pendingCastAck?.sessionId === event.sessionId) {
+                        this.flushCastAck();
+                    }
+                }, 400);
+                this.pendingCastAck = { cdp, sessionId: event.sessionId, timer };
+            }
         });
         await cdp.send('Page.startScreencast', { format: 'jpeg', quality: this.quality, everyNthFrame: this.everyNthFrame });
         if (!painted) {

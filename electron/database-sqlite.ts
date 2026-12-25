@@ -431,11 +431,19 @@ export class DatabaseService {
             // better-sqlite3 is synchronous, so each fsync directly blocks the
             // Electron main process.
             sqlite.pragma('synchronous = NORMAL');
-            // 64MB page cache: chat_messages rows are large JSON blobs and the
-            // default ~2MB cache forces constant re-reads from disk. Behind the
-            // Go server (ALMA_GO_DB_READS) Go answers the reads from its own
-            // cache, and a second 64MB here would only hold the same pages.
-            sqlite.pragma(process.env.ALMA_GO_DB_READS === '1' ? 'cache_size = -8000' : 'cache_size = -64000');
+            // Page cache sizing: behind Go (ALMA_GO_DB_READS=1) Go caches reads itself so
+            // 8MB suffices here; on <=8GiB hosts default to 16MB instead of 64MB to reduce
+            // baseline RSS while keeping 64MB on larger machines (override via ALMA_SQLITE_CACHE_KB).
+            const envCacheKb = Number(process.env.ALMA_SQLITE_CACHE_KB);
+            const cacheKb =
+                process.env.ALMA_GO_DB_READS === '1'
+                    ? 8000
+                    : Number.isFinite(envCacheKb) && envCacheKb >= 2000
+                      ? Math.round(envCacheKb)
+                      : os.totalmem() <= 8 * 1024 * 1024 * 1024
+                        ? 16000
+                        : 64000;
+            sqlite.pragma(`cache_size = -${cacheKb}`);
             sqlite.pragma('temp_store = MEMORY');
             this.sqlite = sqlite;
             this.db = drizzle(sqlite);
@@ -497,6 +505,9 @@ export class DatabaseService {
         return this.sqlite;
     }
 
+    // Bump whenever adding tables, columns, indexes, or migrations in createTables().
+    private static readonly SCHEMA_USER_VERSION = 1;
+
     // Mirrored in Go: server-go/internal/schema (tables.go, migrations.go)
     // creates and migrates this database before Node starts (G18b). Any new
     // table, column, index or migration here must be added there too, in
@@ -504,6 +515,13 @@ export class DatabaseService {
     private createTables(): void {
         if (!this.sqlite) {
             throw new Error('Database not initialized');
+        }
+
+        // Fast-path: skip 90+ ALTER TABLE try/catches and 120+ CREATE INDEX checks
+        // when this database is already migrated to the current schema version.
+        const currentVersion = Number(this.sqlite.pragma('user_version', { simple: true })) || 0;
+        if (currentVersion === DatabaseService.SCHEMA_USER_VERSION) {
+            return;
         }
 
         const createThreadsTable = `
@@ -2342,6 +2360,8 @@ export class DatabaseService {
         try {
             this.sqlite.exec('ALTER TABLE channel_mappings ADD COLUMN attached INTEGER NOT NULL DEFAULT 0');
         } catch {} // column already exists
+
+        this.sqlite.pragma(`user_version = ${DatabaseService.SCHEMA_USER_VERSION}`);
     }
 
     private migrateProvidersTableRemoveTypeConstraint(): void {

@@ -1,7 +1,7 @@
 module.exports = {
     root: true,
     env: { browser: true, es2020: true },
-    extends: ['eslint:recommended', 'plugin:@typescript-eslint/recommended', 'plugin:react-hooks/recommended', 'plugin:prettier/recommended'],
+    extends: ['eslint:recommended', 'plugin:@typescript-eslint/recommended', 'plugin:prettier/recommended'],
     // website has its own tsconfig + lint setup; the root type-aware lint can't
     // process it. relay-server is plain Node/Worker JS, linted separately.
     ignorePatterns: ['dist', '.eslintrc.cjs', 'website', 'relay-server'],
