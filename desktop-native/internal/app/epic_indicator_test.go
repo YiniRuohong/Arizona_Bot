@@ -134,8 +134,13 @@ func TestEpicIndicatorHundredTasksBoundedScroll(t *testing.T) {
 	a := &App{generating: map[string]bool{"th-100": true}}
 	th := a.cvIndThread("th-100")
 	th.epic = ep
+	th.epic.Revision = 3
+	th.epic.Milestones[0].Tasks[0].Status = "skipped"
+	th.epic.Milestones[0].Tasks[1].Priority = 2
 	th.epicOpen = true
 	th.epicSeen = true
+	th.epicSteerOpen = true
+	th.epicSteerDraft = "Prioritize Redis migration"
 
 	p := theme.Dark()
 	// Render inside a real headless MyGo tester to ensure no panic and bounded height (postmortem/484).

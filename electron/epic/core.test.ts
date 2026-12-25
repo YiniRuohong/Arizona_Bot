@@ -4,6 +4,7 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
     EpicError,
+    amendEpic,
     archiveEpic,
     claimEpicTask,
     convergeEpic,
@@ -16,6 +17,7 @@ import {
     initEpic,
     pauseEpic,
     resumeEpic,
+    steerEpic,
     submitEpicTask,
     verifyEpicTask,
 } from './core';
@@ -225,5 +227,58 @@ describe('electron/epic core state machine', () => {
         expect(fs.existsSync(archived.archivedTo)).toBe(true);
         expect(getEpicSnapshot(dir).exists).toBe(false);
         expect(deleteEpic(dir).deleted).toBe(false);
+    });
+
+    it('supports mid-flight steering and atomic task amendments (add, update, skip, reopen, prioritize)', () => {
+        initEpic(dir, sampleInput(), { ownerThreadId: 'thread-A' });
+        const frozen = freezeEpic(dir, '# Original Spec');
+        const origHash = frozen.specHash;
+        expect(frozen.revision).toBe(1);
+
+        // Steer direction: increments revision, updates specHash, appends to spec-freeze.md
+        const steered = steerEpic(dir, 'Switch cache layer to Redis and prioritize scheduler');
+        expect(steered.revision).toBe(2);
+        expect(steered.specHash).not.toBe(origHash);
+        expect(steered.steeringNotes).toContain('Switch cache layer to Redis and prioritize scheduler');
+
+        // Amend: prioritize T2, skip T1 (unblocks T3!), add T4 to M2
+        const amended = amendEpic(
+            dir,
+            [
+                { op: 'prioritize_task', taskId: 'T2' },
+                { op: 'skip_task', taskId: 'T1', reason: 'Not needed with Redis' },
+                {
+                    op: 'add_task',
+                    milestoneId: 'M2',
+                    task: {
+                        id: 'T4',
+                        title: 'Redis health check',
+                        instructions: 'Verify Redis ping on startup',
+                        acceptance: ['Returns 200 on /health'],
+                    },
+                },
+                { op: 'update_task', taskId: 'T3', title: 'Wire Redis middleware' },
+            ],
+            'Pivot to Redis'
+        );
+        expect(amended.revision).toBe(3);
+        expect(amended.milestones[0].tasks[0].status).toBe('skipped');
+        expect(amended.milestones[1].tasks[0].title).toBe('Wire Redis middleware');
+        expect(amended.milestones[1].tasks[0].status).toBe('pending'); // M2 waits on M1 (T2 still ready)
+        expect(amended.milestones[1].tasks.length).toBe(2);
+
+        // Next claim must pick prioritized T2 and include steeringNotes
+        const claimed = claimEpicTask(dir, { workerLabel: 'w-redis' });
+        expect(claimed.task.id).toBe('T2');
+        expect(claimed.steeringNotes).toContain('Switch cache layer to Redis and prioritize scheduler');
+
+        // Reopen skipped T1 -> becomes ready again
+        const reopened = amendEpic(dir, [{ op: 'reopen_task', taskId: 'T1' }], 'Need token fallback');
+        expect(reopened.milestones[0].tasks[0].status).toBe('ready');
+
+        // Reject cyclic amendment
+        expect(() =>
+            amendEpic(dir, [{ op: 'update_task', taskId: 'T1', deps: ['T3'] }], 'Invalid cycle')
+        ).toThrow(EpicError);
     });
 });

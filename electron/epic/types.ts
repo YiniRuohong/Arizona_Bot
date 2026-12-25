@@ -7,6 +7,7 @@ export type EpicTaskStatus =
     | 'verifying'
     | 'rework'
     | 'done'
+    | 'skipped'
     | 'blocked'
     | 'escalated';
 
@@ -74,15 +75,43 @@ export interface EpicMilestoneDef {
     tasks: EpicTaskDef[];
 }
 
+export interface EpicAmendmentRecord {
+    revision: number;
+    kind: 'steer' | 'amend';
+    reason: string;
+    summary: string;
+    recordedAt: string;
+}
+
+export type EpicAmendOp =
+    | { op: 'add_milestone'; milestone: EpicMilestoneInput }
+    | { op: 'add_task'; milestoneId: string; task: EpicTaskInput }
+    | {
+          op: 'update_task';
+          taskId: string;
+          title?: string;
+          instructions?: string;
+          acceptance?: string[];
+          deps?: string[];
+          worktree?: boolean;
+          maxReworkCycles?: number;
+      }
+    | { op: 'skip_task'; taskId: string; reason?: string }
+    | { op: 'reopen_task'; taskId: string }
+    | { op: 'prioritize_task'; taskId: string; priority?: number };
+
 export interface EpicManifest {
     version: 'alma-epic/v1';
     id: string;
     ownerThreadId?: string;
+    revision: number;
     title: string;
     goal: string;
     nanoRules: string[];
     baselineChecks: EpicCheckDef[];
     milestones: EpicMilestoneDef[];
+    steeringNotes: string[];
+    amendments: EpicAmendmentRecord[];
     createdAt: string;
     updatedAt: string;
     frozenAt?: string;
@@ -94,6 +123,8 @@ export interface EpicTaskRuntime {
     runs: number;
     verifyRuns: number;
     reworkCycles: number;
+    priority?: number;
+    skipReason?: string;
     workerLabel?: string;
     claimedAt?: string;
     lastFailure?: string;
@@ -122,6 +153,8 @@ export interface EpicSnapshotTask {
     runs: number;
     reworkCycles: number;
     maxReworkCycles: number;
+    priority: number;
+    skipReason?: string;
     workerLabel?: string;
     lastFailure?: string;
     lastChecks: EpicCheckRecord[];
@@ -146,6 +179,7 @@ export interface EpicSmartStatus {
 
 export interface EpicProgress {
     done: number;
+    skipped: number;
     total: number;
     inProgress: number;
     verifying: number;
@@ -161,6 +195,7 @@ export interface EpicSnapshot {
     workspacePath: string;
     ownerThreadId?: string;
     id?: string;
+    revision: number;
     title?: string;
     goal?: string;
     phase: EpicPhase;
@@ -168,6 +203,8 @@ export interface EpicSnapshot {
     pauseReason?: string;
     specHash?: string;
     nanoRules: string[];
+    steeringNotes: string[];
+    amendments: EpicAmendmentRecord[];
     milestones: EpicSnapshotMilestone[];
     progress: EpicProgress;
     smartStatus: EpicSmartStatus;
@@ -181,6 +218,7 @@ export interface EpicClaimResult {
     milestoneTitle: string;
     reworkContext?: string;
     nanoRules: string[];
+    steeringNotes: string[];
     specPath: string;
     snapshot: EpicSnapshot;
 }

@@ -90,11 +90,11 @@ func epicProgressFraction(ep *api.CVIndEpic) float32 {
 			return 0
 		}
 	}
-	frac := float32(ep.Progress.Done) / float32(ep.Progress.Total)
+	frac := float32(ep.Progress.Done+ep.Progress.Skipped) / float32(ep.Progress.Total)
 	// Give slight partial credit for active/verifying tasks so the bar visibly moves
 	inFlight := float32(ep.Progress.InProgress)*0.25 + float32(ep.Progress.Verifying)*0.65
 	frac += inFlight / float32(ep.Progress.Total)
-	if frac > 0.98 && ep.Progress.Done < ep.Progress.Total {
+	if frac > 0.98 && ep.Progress.Done+ep.Progress.Skipped < ep.Progress.Total {
 		frac = 0.98
 	}
 	if frac < 0.06 {
@@ -143,6 +143,41 @@ func (a *App) cvEpicTogglePause(id string, t *cvIndT, pause bool) {
 	}()
 }
 
+func (a *App) cvEpicSteerSubmit(id string, t *cvIndT) {
+	dir := strings.TrimSpace(t.epicSteerDraft)
+	t.epicSteerOpen, t.epicSteerFocus = false, false
+	if dir == "" || t.epicAct || a.client == nil {
+		return
+	}
+	t.epicSteerDraft = ""
+	t.epicAct = true
+	go func() {
+		ep, err := a.client.CVIndEpicSteer(a.ctx, id, dir)
+		a.update(func() {
+			t.epicAct = false
+			if err == nil && ep != nil {
+				t.epic, t.epicAt = ep, nowMs()
+			}
+		})
+	}()
+}
+
+func (a *App) cvEpicAmendOne(id string, t *cvIndT, op map[string]any, reason string) {
+	if t.epicAct || a.client == nil {
+		return
+	}
+	t.epicAct = true
+	go func() {
+		ep, err := a.client.CVIndEpicAmend(a.ctx, id, []map[string]any{op}, reason)
+		a.update(func() {
+			t.epicAct = false
+			if err == nil && ep != nil {
+				t.epic, t.epicAt = ep, nowMs()
+			}
+		})
+	}()
+}
+
 func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvIndT, generating bool) {
 	ep := t.epic
 	if ep == nil || !ep.Exists {
@@ -180,10 +215,15 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 				} else {
 					ui.Icon(c, cviiTarget).Size(13, 13).TextColor(accent).Shrink(0)
 				}
-				// Compact EPIC pill
+				// Compact EPIC pill + revision badge when steered/amended
 				ui.Box(c).Padding(1.5, 5.5).Radius(4).Background(accent.Alpha(0.16)).Shrink(0).Children(func() {
 					cvIndText(c, i18n.T("chat.epic.badge", "EPIC"), textXs-1, 12, accent).FontWeight(600)
 				})
+				if ep.Revision > 1 {
+					ui.Box(c).Padding(1.5, 4.5).Radius(4).Background(p.MutedForeground.Alpha(0.12)).Shrink(0).Children(func() {
+						cvIndText(c, "rev #"+strconv.Itoa(ep.Revision), textXs-1, 12, p.MutedForeground).FontWeight(500)
+					})
+				}
 				// Title or active smart headline when collapsed
 				headTitle := ep.Title
 				weight := 500
@@ -248,11 +288,51 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 			}
 			list.Children(func() {
 				for i := range ep.Milestones {
-					a.cvEpicMilestone(c, p, &ep.Milestones[i], generating, bring)
+					a.cvEpicMilestone(c, p, id, t, &ep.Milestones[i], generating, bring)
 				}
 			})
 
-			// Footer controls: Pause/Resume & Refresh
+			// Inline Steer bar (when toggled)
+			if t.epicSteerOpen {
+				ui.Row(c.Key("cvind-epic-steer-row")).AlignItems(ui.Center).Gap(6).
+					Padding(5.5, 13).BorderWidth(1, 0, 0, 0).BorderColor(p.Border.Alpha(0.3)).
+					Background(p.Primary.Alpha(0.05)).Children(func() {
+					ui.Icon(c, cviiPencil).Size(11, 11).TextColor(p.Primary).Shrink(0)
+					in := ui.TextInputBase(c.Key("cvind-epic-steer-in"), &t.epicSteerDraft).
+						Grow(1).Shrink(1).MinWidth(0).Radius(5).Border(1, p.Border).
+						Background(p.Background).Padding(3, 7).FontSize(textXs).LineHeight(lhSm).
+						TextColor(p.Foreground).Placeholder(i18n.T("chat.epic.steerPlaceholder", "Adjust direction or scope…"))
+					if !t.epicSteerFocus {
+						in.Focus()
+						t.epicSteerFocus = true
+					}
+					cancel := false
+					in.OnTextKey(func(k ui.TextKey) bool {
+						if k.Key == ui.KeyEscape {
+							cancel = true
+							return true
+						}
+						return false
+					})
+					if cancel {
+						t.epicSteerOpen, t.epicSteerFocus = false, false
+					} else if in.Submitted() {
+						a.cvEpicSteerSubmit(id, t)
+					}
+					sb := ui.ButtonBase(c.Key("cvind-epic-steer-send")).AlignItems(ui.Center).Gap(3).
+						Padding(3, 8).Radius(5).Background(p.Primary.Alpha(0.16)).
+						Label(i18n.T("chat.epic.steerApply", "Apply"))
+					if sb.Clicked() {
+						a.cvEpicSteerSubmit(id, t)
+					}
+					sb.Children(func() {
+						ui.Icon(c, cviiSend).Size(10, 10).TextColor(p.Primary)
+						cvIndText(c, i18n.T("chat.epic.steerApply", "Apply"), textXs, 13, p.Primary).FontWeight(500)
+					})
+				})
+			}
+
+			// Footer controls: Steer, Pause/Resume & Refresh
 			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).
 				Padding(5.5, 13).BorderWidth(1, 0, 0, 0).BorderColor(p.Border.Alpha(0.3)).Children(func() {
 				specMeta := ""
@@ -274,6 +354,19 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 				cvIndText(c, specMeta, textXs, 13, p.MutedForeground.Alpha(0.75)).MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0)
 
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+					steerLbl := i18n.T("chat.epic.steer", "Steer")
+					stBtn := ui.ButtonBase(c.Key("cvind-epic-steer-btn")).AlignItems(ui.Center).Gap(4).Padding(2.5, 7).Radius(5).Label(steerLbl)
+					if stBtn.Hovered() || t.epicSteerOpen {
+						stBtn.Background(rowHover(p))
+					}
+					if stBtn.Clicked() {
+						t.epicSteerOpen = !t.epicSteerOpen
+						t.epicSteerFocus = false
+					}
+					stBtn.Children(func() {
+						ui.Icon(c, cviiPencil).Size(10.5, 10.5).TextColor(p.MutedForeground)
+						cvIndText(c, steerLbl, textXs, 13, p.MutedForeground)
+					})
 					if ep.Phase != "completed" {
 						btnIcon := cviiPause
 						btnLbl := i18n.T("chat.epic.pause", "Pause")
@@ -441,7 +534,7 @@ func cvEpicNear(ep *api.CVIndEpic, taskID string) (near [2]*api.CVIndEpicTask) {
 	return near
 }
 
-func (a *App) cvEpicMilestone(c *ui.Context, p *theme.Palette, ms *api.CVIndEpicMilestone, generating bool, bring [2]*api.CVIndEpicTask) {
+func (a *App) cvEpicMilestone(c *ui.Context, p *theme.Palette, id string, t *cvIndT, ms *api.CVIndEpicMilestone, generating bool, bring [2]*api.CVIndEpicTask) {
 	ui.Column(c).Shrink(0).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Margin(0, 0, 4.5, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).MinWidth(0).Shrink(1).Children(func() {
@@ -472,7 +565,7 @@ func (a *App) cvEpicMilestone(c *ui.Context, p *theme.Palette, ms *api.CVIndEpic
 		ui.Column(c).Padding(0, 0, 0, 11).Gap(4.5).Children(func() {
 			for j := range ms.Tasks {
 				tk := &ms.Tasks[j]
-				row := a.cvEpicTaskRow(c, p, tk, generating)
+				row := a.cvEpicTaskRow(c, p, id, t, tk, generating)
 				if tk == bring[0] || tk == bring[1] {
 					row.ScrollIntoView()
 				}
@@ -481,13 +574,16 @@ func (a *App) cvEpicMilestone(c *ui.Context, p *theme.Palette, ms *api.CVIndEpic
 	})
 }
 
-func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, tk *api.CVIndEpicTask, generating bool) ui.Element {
-	return ui.Row(c).AlignItems(ui.Center).Gap(6.5).Children(func() {
+func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, id string, t *cvIndT, tk *api.CVIndEpicTask, generating bool) ui.Element {
+	return ui.Row(c.Key("epic-tk-"+tk.ID)).AlignItems(ui.Center).Gap(6.5).Children(func() {
 		icon := func(svg *ui.SVG, col ui.Color) { ui.Icon(c, svg).Size(12.5, 12.5).TextColor(col).Shrink(0) }
 		fg := p.MutedForeground
 		switch tk.Status {
 		case "done":
 			icon(cviiCircleCheck, msgGreen(p))
+		case "skipped":
+			icon(cviiBan, p.MutedForeground.Alpha(0.45))
+			fg = p.MutedForeground.Alpha(0.55)
 		case "in_progress":
 			if generating {
 				cvIndSpin(c, p, 12.5)
@@ -514,8 +610,12 @@ func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, tk *api.CVIndEpicTa
 		}
 
 		tx := cvIndText(c, tk.ID+" "+tk.Title, textSm, textSm*1.25, fg).MaxLines(1).Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		if tk.Status == "done" {
+		if tk.Status == "done" || tk.Status == "skipped" {
 			tx.Strikethrough()
+		}
+
+		if tk.Priority > 0 && tk.Status != "done" && tk.Status != "skipped" {
+			cvIndText(c, "▲", textXs-1, 12, p.Primary).Shrink(0)
 		}
 
 		// Trailing evidence / rework chip
@@ -539,6 +639,31 @@ func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, tk *api.CVIndEpicTa
 			cvIndText(c, strconv.Itoa(passed)+"/"+strconv.Itoa(len(tk.LastChecks)), textXs, 13, col).Shrink(0)
 		} else if len(tk.Deps) > 0 && tk.Status == "pending" {
 			cvIndText(c, strings.Join(tk.Deps, ","), textXs, 13, p.MutedForeground.Alpha(0.5)).Shrink(0)
+		}
+
+		// Inline quick adjustment actions per task
+		miniBtn := func(key string, svg *ui.SVG, tip string) bool {
+			b := ui.ButtonBase(c.Key(key)).AlignItems(ui.Center).Justify(ui.Center).Padding(2, 3).Radius(4).Label(tip).Tooltip(tip)
+			if b.Hovered() {
+				b.Background(rowHover(p))
+			}
+			b.Children(func() {
+				ui.Icon(c, svg).Size(10, 10).TextColor(p.MutedForeground.Alpha(0.75))
+			})
+			return b.Clicked()
+		}
+		switch tk.Status {
+		case "pending", "ready", "rework":
+			if miniBtn("epic-prio-"+tk.ID, cviiChevronUp, i18n.T("chat.epic.prioritize", "Prioritize")) {
+				a.cvEpicAmendOne(id, t, map[string]any{"op": "prioritize_task", "taskId": tk.ID}, "Prioritized "+tk.ID)
+			}
+			if miniBtn("epic-skip-"+tk.ID, cviiBan, i18n.T("chat.epic.skip", "Skip")) {
+				a.cvEpicAmendOne(id, t, map[string]any{"op": "skip_task", "taskId": tk.ID}, "Skipped "+tk.ID)
+			}
+		case "done", "skipped", "escalated":
+			if miniBtn("epic-reopen-"+tk.ID, cviiRefreshCw, i18n.T("chat.epic.reopen", "Reopen")) {
+				a.cvEpicAmendOne(id, t, map[string]any{"op": "reopen_task", "taskId": tk.ID}, "Reopened "+tk.ID)
+			}
 		}
 	})
 }

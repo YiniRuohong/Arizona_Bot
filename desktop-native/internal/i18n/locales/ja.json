@@ -1007,7 +1007,13 @@
             "paused": "一時停止",
             "pause": "一時停止",
             "resume": "再開",
-            "workers": "{{n}} 並列実行中"
+            "workers": "{{n}} 並列実行中",
+            "steer": "方向調整",
+            "steerPlaceholder": "新しい方針やスコープ変更を入力…",
+            "steerApply": "適用",
+            "prioritize": "優先",
+            "skip": "スキップ",
+            "reopen": "再開"
         }
     },
     "reasoning": {

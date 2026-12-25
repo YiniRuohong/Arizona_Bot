@@ -1017,7 +1017,13 @@
             "paused": "Paused",
             "pause": "Pause",
             "resume": "Resume",
-            "workers": "{{n}} active"
+            "workers": "{{n}} active",
+            "steer": "Steer",
+            "steerPlaceholder": "Adjust direction or scope…",
+            "steerApply": "Apply",
+            "prioritize": "Prioritize",
+            "skip": "Skip",
+            "reopen": "Reopen"
         }
     },
     "reasoning": {

@@ -141,4 +141,34 @@ describe('electron/epic REST routes', () => {
         expect(convRes.status).toBe(200);
         expect(convRes.data.phase).toBe('completed');
     });
+
+    it('handles POST /api/epic/steer and POST /api/epic/amend with epic_update broadcasts', async () => {
+        const tpl = await reqJson(baseUrl, 'GET', '/api/epic/template');
+        await reqJson(baseUrl, 'POST', '/api/epic/init', { threadId: 'thread-1', epic: tpl.data });
+        await reqJson(baseUrl, 'POST', '/api/epic/freeze', { threadId: 'thread-1', spec: '# Spec' });
+
+        const steerRes = await reqJson(baseUrl, 'POST', '/api/epic/steer', {
+            threadId: 'thread-1',
+            direction: 'Focus on zero-downtime rollout',
+        });
+        expect(steerRes.status).toBe(200);
+        expect(steerRes.data.revision).toBe(2);
+        expect(broadcasts.at(-1)?.type).toBe('epic_update');
+
+        const amendRes = await reqJson(baseUrl, 'POST', '/api/epic/amend', {
+            threadId: 'thread-1',
+            reason: 'Skip T1 and add T2',
+            ops: [
+                { op: 'skip_task', taskId: 'T1', reason: 'Replaced' },
+                {
+                    op: 'add_task',
+                    milestoneId: 'M1',
+                    task: { id: 'T2', title: 'Zero-downtime switch', instructions: 'Implement switch' },
+                },
+            ],
+        });
+        expect(amendRes.status).toBe(200);
+        expect(amendRes.data.revision).toBe(3);
+        expect(amendRes.data.milestones[0].tasks.length).toBe(2);
+    });
 });

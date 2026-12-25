@@ -6736,6 +6736,9 @@ Environment:
             const res = await api('POST', '/api/epic/claim', { ...epicCtx(), taskId, workerLabel });
             if (wantsJson) return prettyPrint(res);
             console.log(`▶ Claimed ${res.task.id} (${res.milestoneId}: ${res.milestoneTitle}) — ${res.task.title}`);
+            if (res.steeringNotes?.length) {
+                console.log(`🧭 Steering:\n${res.steeringNotes.map(n => `- ${n}`).join('\n')}`);
+            }
             if (res.reworkContext) {
                 console.log(`⚠️ Rework context: ${res.reworkContext}`);
             }
@@ -6797,6 +6800,63 @@ Environment:
             return;
         }
 
+        if (subcmd === 'steer') {
+            const direction = flagValue('--direction') || args.slice(2).filter(a => !a.startsWith('--')).join(' ').trim();
+            if (!direction) {
+                console.error('Usage: alma epic steer "<new direction>"');
+                process.exit(1);
+            }
+            const snap = await api('POST', '/api/epic/steer', { ...epicCtx(), direction });
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`🧭 Epic steered (rev #${snap.revision}) — spec hash updated.`);
+            return;
+        }
+
+        if (subcmd === 'amend') {
+            const opsRaw = flagValue('--ops') || flagValue('--file');
+            if (!opsRaw) {
+                console.error('Usage: alma epic amend --ops <json|file|-> [--reason "<why>"]');
+                process.exit(1);
+            }
+            let ops;
+            try {
+                ops = JSON.parse(readContentArg(opsRaw, '--ops'));
+            } catch (e) {
+                console.error(`Error: ops must be valid JSON array — ${e.message}`);
+                process.exit(1);
+            }
+            const snap = await api('POST', '/api/epic/amend', {
+                ...epicCtx(),
+                ops,
+                reason: flagValue('--reason'),
+            });
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`✏️ Epic amended (rev #${snap.revision}) — ${snap.progress.done}/${snap.progress.total} done.`);
+            return;
+        }
+
+        if (subcmd === 'skip' || subcmd === 'reopen' || subcmd === 'prioritize') {
+            const taskId = args[2] && !args[2].startsWith('--') ? args[2] : flagValue('--task');
+            if (!taskId) {
+                console.error(`Usage: alma epic ${subcmd} <taskId>`);
+                process.exit(1);
+            }
+            const op =
+                subcmd === 'skip'
+                    ? { op: 'skip_task', taskId, reason: flagValue('--reason') }
+                    : subcmd === 'reopen'
+                    ? { op: 'reopen_task', taskId }
+                    : { op: 'prioritize_task', taskId };
+            const snap = await api('POST', '/api/epic/amend', {
+                ...epicCtx(),
+                ops: [op],
+                reason: flagValue('--reason'),
+            });
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`✅ Task ${taskId} updated via ${subcmd} (rev #${snap.revision}).`);
+            return;
+        }
+
         if (subcmd === 'converge') {
             const baselineRaw = flagValue('--checks') || flagValue('--checks-file');
             let baselineResults;
@@ -6836,7 +6896,7 @@ Environment:
             return;
         }
 
-        console.error('Usage: alma epic <template|init|freeze|status|claim|submit|verify|pause|resume|converge|archive|delete>');
+        console.error('Usage: alma epic <template|init|freeze|status|claim|submit|verify|pause|resume|steer|amend|skip|reopen|prioritize|converge|archive|delete>');
         process.exit(1);
     }
 

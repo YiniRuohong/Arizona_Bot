@@ -1015,7 +1015,13 @@
             "paused": "已暂停",
             "pause": "暂停",
             "resume": "继续",
-            "workers": "{{n}} 个并行中"
+            "workers": "{{n}} 个并行中",
+            "steer": "调整方向",
+            "steerPlaceholder": "输入新的发展方向或任务调整…",
+            "steerApply": "应用",
+            "prioritize": "置顶优先",
+            "skip": "跳过任务",
+            "reopen": "重新打开"
         }
     },
     "reasoning": {

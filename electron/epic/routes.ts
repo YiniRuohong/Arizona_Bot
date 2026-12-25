@@ -2,7 +2,7 @@ import type express from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as epic from './core';
-import type { EpicCheckResultInput, EpicInitInput } from './types';
+import type { EpicAmendOp, EpicCheckResultInput, EpicInitInput } from './types';
 
 export interface EpicRouteDeps {
     resolveThreadWorkspaceDir: (threadId: string) => string | null;
@@ -150,6 +150,29 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
 
     app.post('/api/epic/resume', (req, res) => {
         handle(req, res, rootDir => epic.resumeEpic(rootDir), { claimOwner: true });
+    });
+
+    app.post('/api/epic/steer', (req, res) => {
+        handle(
+            req,
+            res,
+            rootDir => epic.steerEpic(rootDir, typeof req.body?.direction === 'string' ? req.body.direction : ''),
+            { claimOwner: true }
+        );
+    });
+
+    app.post('/api/epic/amend', (req, res) => {
+        handle(
+            req,
+            res,
+            rootDir =>
+                epic.amendEpic(
+                    rootDir,
+                    (req.body?.ops ?? []) as EpicAmendOp[],
+                    typeof req.body?.reason === 'string' ? req.body.reason : undefined
+                ),
+            { claimOwner: true }
+        );
     });
 
     app.post('/api/epic/converge', (req, res) => {

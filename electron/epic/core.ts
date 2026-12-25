@@ -2,6 +2,8 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type {
+    EpicAmendOp,
+    EpicAmendmentRecord,
     EpicCheckRecord,
     EpicCheckResultInput,
     EpicClaimResult,
@@ -240,8 +242,12 @@ function loadManifestAndState(rootDir: string): { manifest: EpicManifest; state:
     };
 }
 
+function isTaskSatisfied(status?: EpicTaskStatus): boolean {
+    return status === 'done' || status === 'skipped';
+}
+
 function isMilestoneDone(m: EpicMilestoneDef, state: EpicState): boolean {
-    return m.tasks.every(t => state.tasks[t.id]?.status === 'done');
+    return m.tasks.every(t => isTaskSatisfied(state.tasks[t.id]?.status));
 }
 
 function refreshReadyStatuses(manifest: EpicManifest, state: EpicState): void {
@@ -255,7 +261,7 @@ function refreshReadyStatuses(manifest: EpicManifest, state: EpicState): void {
             const rt = state.tasks[t.id];
             if (!rt) continue;
             if (rt.status === 'pending' || rt.status === 'ready') {
-                const taskDepsMet = t.deps.every(depId => state.tasks[depId]?.status === 'done');
+                const taskDepsMet = t.deps.every(depId => isTaskSatisfied(state.tasks[depId]?.status));
                 rt.status = milestoneDepsMet && taskDepsMet ? 'ready' : 'pending';
             }
         }
@@ -267,7 +273,7 @@ function derivePhase(manifest: EpicManifest, state: EpicState): EpicPhase {
     if (!manifest.frozenAt) return 'freeze';
 
     const allTasks = manifest.milestones.flatMap(m => m.tasks.map(t => state.tasks[t.id]));
-    const allDone = allTasks.length > 0 && allTasks.every(rt => rt?.status === 'done');
+    const allDone = allTasks.length > 0 && allTasks.every(rt => isTaskSatisfied(rt?.status));
     if (allDone) return 'converge';
     const anyVerifying = allTasks.some(rt => rt?.status === 'verifying');
     const anyInProgress = allTasks.some(rt => rt?.status === 'in_progress');
@@ -363,6 +369,7 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
     state.phase = derivePhase(manifest, state);
 
     let done = 0;
+    let skipped = 0;
     let total = 0;
     let inProgress = 0;
     let verifying = 0;
@@ -383,6 +390,9 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
             const status: EpicTaskStatus = rt?.status ?? 'pending';
             if (status === 'done') {
                 done++;
+                mDone++;
+            } else if (status === 'skipped') {
+                skipped++;
                 mDone++;
             } else if (status === 'in_progress') {
                 inProgress++;
@@ -414,6 +424,8 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
                 runs: rt?.runs ?? 0,
                 reworkCycles: rt?.reworkCycles ?? 0,
                 maxReworkCycles: t.maxReworkCycles,
+                priority: rt?.priority ?? 0,
+                skipReason: rt?.skipReason,
                 workerLabel: rt?.workerLabel,
                 lastFailure: rt?.lastFailure,
                 lastChecks: checks,
@@ -440,6 +452,7 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
 
     const progress: EpicProgress = {
         done,
+        skipped,
         total,
         inProgress,
         verifying,
@@ -455,6 +468,7 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
         workspacePath: path.resolve(rootDir),
         ownerThreadId: manifest.ownerThreadId,
         id: manifest.id,
+        revision: manifest.revision ?? 1,
         title: manifest.title,
         goal: manifest.goal,
         phase: state.phase,
@@ -462,6 +476,8 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
         pauseReason: state.pauseReason,
         specHash: manifest.specHash,
         nanoRules: manifest.nanoRules,
+        steeringNotes: manifest.steeringNotes ?? [],
+        amendments: manifest.amendments ?? [],
         milestones,
         progress,
         smartStatus: buildSmartStatus(manifest, state, progress),
@@ -474,12 +490,16 @@ function emptySnapshot(rootDir: string): EpicSnapshot {
     return {
         exists: false,
         workspacePath: path.resolve(rootDir),
+        revision: 0,
         phase: 'freeze',
         paused: false,
         nanoRules: [],
+        steeringNotes: [],
+        amendments: [],
         milestones: [],
         progress: {
             done: 0,
+            skipped: 0,
             total: 0,
             inProgress: 0,
             verifying: 0,
@@ -539,6 +559,7 @@ export function initEpic(
         version: 'alma-epic/v1',
         id: `epic-${Date.now().toString(36)}`,
         ownerThreadId: opts?.ownerThreadId,
+        revision: 1,
         title: input.title.trim(),
         goal: input.goal.trim(),
         nanoRules: Array.isArray(input.nanoRules) ? input.nanoRules.map(String) : [],
@@ -546,6 +567,8 @@ export function initEpic(
             ? input.baselineChecks.map(c => ({ name: String(c.name), command: String(c.command) }))
             : [],
         milestones,
+        steeringNotes: [],
+        amendments: [],
         createdAt: now,
         updatedAt: now,
     };
@@ -643,18 +666,24 @@ export function claimEpicTask(
             throw new EpicError(`Unknown task "${opts.taskId}"`, 404);
         }
     } else {
-        // Rework tasks outrank fresh ready tasks so verification loops converge first
-        for (const priority of ['rework', 'ready'] as const) {
+        // Rework tasks outrank fresh ready tasks; within each tier, higher priority wins
+        for (const priorityTier of ['rework', 'ready'] as const) {
+            let best: { task: EpicTaskDef; milestone: EpicMilestoneDef; prio: number } | null = null;
             for (const m of manifest.milestones) {
                 for (const t of m.tasks) {
-                    if (state.tasks[t.id]?.status === priority) {
-                        chosen = { task: t, milestone: m };
-                        break;
+                    const rt = state.tasks[t.id];
+                    if (rt?.status === priorityTier) {
+                        const prio = rt.priority ?? 0;
+                        if (!best || prio > best.prio) {
+                            best = { task: t, milestone: m, prio };
+                        }
                     }
                 }
-                if (chosen) break;
             }
-            if (chosen) break;
+            if (best) {
+                chosen = { task: best.task, milestone: best.milestone };
+                break;
+            }
         }
         if (!chosen) {
             throw new EpicError('No ready or rework tasks available to claim.', 409);
@@ -678,6 +707,7 @@ export function claimEpicTask(
         milestoneTitle: chosen.milestone.title,
         reworkContext,
         nanoRules: manifest.nanoRules,
+        steeringNotes: manifest.steeringNotes ?? [],
         specPath: specPath(rootDir),
         snapshot,
     };
@@ -801,7 +831,7 @@ export function convergeEpic(
     const incomplete = manifest.milestones.flatMap(m =>
         m.tasks.filter(t => {
             const st = state.tasks[t.id]?.status;
-            if (st === 'done') return false;
+            if (isTaskSatisfied(st)) return false;
             if (st === 'escalated' && opts?.allowEscalated) return false;
             return true;
         })
@@ -863,4 +893,256 @@ export function deleteEpic(rootDir: string): { deleted: boolean } {
     if (!fs.existsSync(src)) return { deleted: false };
     fs.rmSync(src, { recursive: true, force: true });
     return { deleted: true };
+}
+
+function recomputeSpecHash(rootDir: string, manifest: EpicManifest): string {
+    const content = fs.existsSync(specPath(rootDir))
+        ? fs.readFileSync(specPath(rootDir), 'utf8')
+        : `# ${manifest.title}\n\n${manifest.goal}\n`;
+    return crypto
+        .createHash('sha256')
+        .update(content)
+        .update('\n---\n')
+        .update(JSON.stringify(manifest.milestones))
+        .update('\n---\n')
+        .update(JSON.stringify(manifest.steeringNotes ?? []))
+        .digest('hex');
+}
+
+export function steerEpic(rootDir: string, direction: string): EpicSnapshot {
+    const text = typeof direction === 'string' ? direction.trim() : '';
+    if (!text) {
+        throw new EpicError('Steering direction must be a non-empty string.', 400);
+    }
+    const { manifest, state } = loadManifestAndState(rootDir);
+    const now = new Date().toISOString();
+    manifest.revision = (manifest.revision ?? 1) + 1;
+    manifest.steeringNotes = [...(manifest.steeringNotes ?? []), text];
+    const rec: EpicAmendmentRecord = {
+        revision: manifest.revision,
+        kind: 'steer',
+        reason: text,
+        summary: `Steered direction (rev #${manifest.revision})`,
+        recordedAt: now,
+    };
+    manifest.amendments = [...(manifest.amendments ?? []), rec];
+
+    // Append auditable steering note to spec-freeze.md if present
+    fs.mkdirSync(epicDir(rootDir), { recursive: true });
+    const appendix = `\n\n## Revision #${manifest.revision} — Steering (${now})\n\n${text}\n`;
+    if (fs.existsSync(specPath(rootDir))) {
+        fs.appendFileSync(specPath(rootDir), appendix, 'utf8');
+    } else {
+        fs.writeFileSync(specPath(rootDir), `# ${manifest.title}\n\n${manifest.goal}${appendix}`, 'utf8');
+    }
+
+    manifest.specHash = recomputeSpecHash(rootDir, manifest);
+    manifest.updatedAt = now;
+    if (state.phase === 'completed') {
+        state.phase = 'build';
+    }
+    state.updatedAt = now;
+
+    writeJsonAtomic(manifestPath(rootDir), manifest);
+    writeJsonAtomic(statePath(rootDir), state);
+    return buildSnapshot(rootDir, manifest, state);
+}
+
+export function amendEpic(rootDir: string, ops: EpicAmendOp[], reason?: string): EpicSnapshot {
+    if (!Array.isArray(ops) || ops.length === 0) {
+        throw new EpicError('amendEpic requires a non-empty ops array.', 400);
+    }
+    const { manifest, state } = loadManifestAndState(rootDir);
+    const nextManifest: EpicManifest = JSON.parse(JSON.stringify(manifest));
+    const nextState: EpicState = JSON.parse(JSON.stringify(state));
+    const now = new Date().toISOString();
+    const summaries: string[] = [];
+
+    const findTask = (taskId: string) => {
+        for (const m of nextManifest.milestones) {
+            const t = m.tasks.find(x => x.id === taskId);
+            if (t) return { milestone: m, task: t };
+        }
+        return null;
+    };
+
+    let maxPrio = 0;
+    for (const rt of Object.values(nextState.tasks)) {
+        if ((rt.priority ?? 0) > maxPrio) maxPrio = rt.priority ?? 0;
+    }
+
+    for (const op of ops) {
+        switch (op.op) {
+            case 'add_milestone': {
+                const mIn = op.milestone;
+                const mId = typeof mIn?.id === 'string' ? mIn.id.trim() : '';
+                const mTitle = typeof mIn?.title === 'string' ? mIn.title.trim() : '';
+                if (!mId || !mTitle || !Array.isArray(mIn.tasks) || mIn.tasks.length === 0) {
+                    throw new EpicError('add_milestone requires id, title, and non-empty tasks.', 400);
+                }
+                if (nextManifest.milestones.some(m => m.id === mId)) {
+                    throw new EpicError(`Duplicate milestone id "${mId}"`, 400);
+                }
+                const newTasks: EpicTaskDef[] = mIn.tasks.map(t => ({
+                    id: String(t.id).trim(),
+                    title: String(t.title).trim(),
+                    instructions: String(t.instructions).trim(),
+                    acceptance: Array.isArray(t.acceptance) ? t.acceptance.map(String) : [],
+                    deps: Array.isArray(t.deps) ? t.deps.map(String) : [],
+                    worktree: Boolean(t.worktree),
+                    maxReworkCycles:
+                        typeof t.maxReworkCycles === 'number' && t.maxReworkCycles > 0
+                            ? Math.floor(t.maxReworkCycles)
+                            : DEFAULT_MAX_REWORK,
+                }));
+                for (const t of newTasks) {
+                    if (nextState.tasks[t.id]) {
+                        throw new EpicError(`Duplicate task id "${t.id}"`, 400);
+                    }
+                    nextState.tasks[t.id] = {
+                        status: 'pending',
+                        runs: 0,
+                        verifyRuns: 0,
+                        reworkCycles: 0,
+                        lastChecks: [],
+                        updatedAt: now,
+                    };
+                }
+                nextManifest.milestones.push({
+                    id: mId,
+                    title: mTitle,
+                    deps: Array.isArray(mIn.deps) ? mIn.deps.map(String) : [],
+                    verifyGates: Array.isArray(mIn.verifyGates)
+                        ? mIn.verifyGates.map(g => ({ name: String(g.name), command: String(g.command) }))
+                        : [],
+                    tasks: newTasks,
+                });
+                summaries.push(`+milestone ${mId}`);
+                break;
+            }
+            case 'add_task': {
+                const ms = nextManifest.milestones.find(m => m.id === op.milestoneId);
+                if (!ms) throw new EpicError(`Unknown milestone "${op.milestoneId}"`, 404);
+                const t = op.task;
+                const tId = typeof t?.id === 'string' ? t.id.trim() : '';
+                const tTitle = typeof t?.title === 'string' ? t.title.trim() : '';
+                const tInst = typeof t?.instructions === 'string' ? t.instructions.trim() : '';
+                if (!tId || !tTitle || !tInst) {
+                    throw new EpicError('add_task requires non-empty id, title, and instructions.', 400);
+                }
+                if (nextState.tasks[tId]) {
+                    throw new EpicError(`Duplicate task id "${tId}"`, 400);
+                }
+                ms.tasks.push({
+                    id: tId,
+                    title: tTitle,
+                    instructions: tInst,
+                    acceptance: Array.isArray(t.acceptance) ? t.acceptance.map(String) : [],
+                    deps: Array.isArray(t.deps) ? t.deps.map(String) : [],
+                    worktree: Boolean(t.worktree),
+                    maxReworkCycles:
+                        typeof t.maxReworkCycles === 'number' && t.maxReworkCycles > 0
+                            ? Math.floor(t.maxReworkCycles)
+                            : DEFAULT_MAX_REWORK,
+                });
+                nextState.tasks[tId] = {
+                    status: 'pending',
+                    runs: 0,
+                    verifyRuns: 0,
+                    reworkCycles: 0,
+                    lastChecks: [],
+                    updatedAt: now,
+                };
+                summaries.push(`+task ${tId}`);
+                break;
+            }
+            case 'update_task': {
+                const found = findTask(op.taskId);
+                if (!found) throw new EpicError(`Unknown task "${op.taskId}"`, 404);
+                if (typeof op.title === 'string' && op.title.trim()) found.task.title = op.title.trim();
+                if (typeof op.instructions === 'string' && op.instructions.trim()) {
+                    found.task.instructions = op.instructions.trim();
+                }
+                if (Array.isArray(op.acceptance)) found.task.acceptance = op.acceptance.map(String);
+                if (Array.isArray(op.deps)) found.task.deps = op.deps.map(String);
+                if (typeof op.worktree === 'boolean') found.task.worktree = op.worktree;
+                if (typeof op.maxReworkCycles === 'number' && op.maxReworkCycles > 0) {
+                    found.task.maxReworkCycles = Math.floor(op.maxReworkCycles);
+                }
+                summaries.push(`~task ${op.taskId}`);
+                break;
+            }
+            case 'skip_task': {
+                const rt = nextState.tasks[op.taskId];
+                if (!rt) throw new EpicError(`Unknown task "${op.taskId}"`, 404);
+                rt.status = 'skipped';
+                rt.skipReason = op.reason?.trim() || 'Skipped by user';
+                rt.workerLabel = undefined;
+                rt.updatedAt = now;
+                summaries.push(`skip ${op.taskId}`);
+                break;
+            }
+            case 'reopen_task': {
+                const rt = nextState.tasks[op.taskId];
+                if (!rt) throw new EpicError(`Unknown task "${op.taskId}"`, 404);
+                rt.status = 'pending';
+                rt.skipReason = undefined;
+                rt.blockedReason = undefined;
+                rt.reworkCycles = 0;
+                rt.lastFailure = undefined;
+                rt.workerLabel = undefined;
+                rt.updatedAt = now;
+                if (nextState.phase === 'completed') {
+                    nextState.phase = 'build';
+                }
+                summaries.push(`reopen ${op.taskId}`);
+                break;
+            }
+            case 'prioritize_task': {
+                const rt = nextState.tasks[op.taskId];
+                if (!rt) throw new EpicError(`Unknown task "${op.taskId}"`, 404);
+                maxPrio += 1;
+                rt.priority = typeof op.priority === 'number' ? op.priority : maxPrio;
+                rt.updatedAt = now;
+                summaries.push(`prio ${op.taskId}`);
+                break;
+            }
+            default:
+                throw new EpicError(`Unsupported amend op`, 400);
+        }
+    }
+
+    // Re-validate full milestone & task DAG before committing
+    validateAndNormalizeInput({
+        title: nextManifest.title,
+        goal: nextManifest.goal,
+        nanoRules: nextManifest.nanoRules,
+        baselineChecks: nextManifest.baselineChecks,
+        milestones: nextManifest.milestones,
+    });
+
+    nextManifest.revision = (nextManifest.revision ?? 1) + 1;
+    const summaryText = summaries.join(', ');
+    nextManifest.amendments = [
+        ...(nextManifest.amendments ?? []),
+        {
+            revision: nextManifest.revision,
+            kind: 'amend',
+            reason: reason?.trim() || summaryText,
+            summary: summaryText,
+            recordedAt: now,
+        },
+    ];
+    nextManifest.specHash = recomputeSpecHash(rootDir, nextManifest);
+    nextManifest.updatedAt = now;
+
+    refreshReadyStatuses(nextManifest, nextState);
+    if (nextState.phase !== 'freeze') {
+        nextState.phase = derivePhase(nextManifest, nextState);
+    }
+    nextState.updatedAt = now;
+
+    writeJsonAtomic(manifestPath(rootDir), nextManifest);
+    writeJsonAtomic(statePath(rootDir), nextState);
+    return buildSnapshot(rootDir, nextManifest, nextState);
 }

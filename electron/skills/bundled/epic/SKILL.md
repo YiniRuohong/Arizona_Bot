@@ -73,6 +73,28 @@ Optionally archive a finished epic before starting a new one:
 alma epic archive
 ```
 
+## Steering & Mid-Flight Adjustments
+
+Freezing prevents accidental AI drift, **not** intentional human course corrections. Whenever the user adjusts direction, reprioritizes, adds scope, or drops tasks mid-epic:
+
+```bash
+# Record a direction pivot (increments revision, updates specHash, injected into future claims)
+alma epic steer "Switch caching layer to Redis and prioritize auth middleware first"
+
+# Atomically amend milestones/tasks (validated for DAG acyclicity before saving)
+alma epic amend --reason "Pivot to Redis" --ops '[
+  {"op":"skip_task","taskId":"T1","reason":"Replaced by Redis"},
+  {"op":"prioritize_task","taskId":"T2"},
+  {"op":"update_task","taskId":"T3","title":"Wire Redis middleware"},
+  {"op":"add_task","milestoneId":"M2","task":{"id":"T4","title":"Redis health check","instructions":"Add ping check"}}
+]'
+
+# Quick single-task adjustments
+alma epic prioritize T2
+alma epic skip T1 --reason "No longer needed"
+alma epic reopen T1
+```
+
 ## Inspection & Controls
 
 ```bash

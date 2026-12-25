@@ -65,10 +65,13 @@ type cvIndT struct {
 	planAt   int64
 	planBusy bool
 
-	epic     *api.CVIndEpic
-	epicAt   int64
-	epicBusy bool
-	epicAct  bool
+	epic           *api.CVIndEpic
+	epicAt         int64
+	epicBusy       bool
+	epicAct        bool
+	epicSteerOpen  bool
+	epicSteerFocus bool
+	epicSteerDraft string
 
 	goal   *api.CVIndGoal
 	loop   *api.CVIndLoop

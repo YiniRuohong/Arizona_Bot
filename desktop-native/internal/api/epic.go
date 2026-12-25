@@ -27,6 +27,8 @@ type CVIndEpicTask struct {
 	Runs            int              `json:"runs"`
 	ReworkCycles    int              `json:"reworkCycles"`
 	MaxReworkCycles int              `json:"maxReworkCycles"`
+	Priority        int              `json:"priority,omitempty"`
+	SkipReason      string           `json:"skipReason,omitempty"`
 	WorkerLabel     string           `json:"workerLabel,omitempty"`
 	LastFailure     string           `json:"lastFailure,omitempty"`
 	LastChecks      []CVIndEpicCheck `json:"lastChecks"`
@@ -47,6 +49,7 @@ type CVIndEpicMilestone struct {
 // CVIndEpicProgress summarizes task & verification counters.
 type CVIndEpicProgress struct {
 	Done          int `json:"done"`
+	Skipped       int `json:"skipped"`
 	Total         int `json:"total"`
 	InProgress    int `json:"inProgress"`
 	Verifying     int `json:"verifying"`
@@ -70,6 +73,7 @@ type CVIndEpic struct {
 	WorkspacePath string               `json:"workspacePath"`
 	OwnerThreadID string               `json:"ownerThreadId,omitempty"`
 	ID            string               `json:"id,omitempty"`
+	Revision      int                  `json:"revision,omitempty"`
 	Title         string               `json:"title,omitempty"`
 	Goal          string               `json:"goal,omitempty"`
 	Phase         string               `json:"phase"` // freeze | build | verify | converge | completed
@@ -77,6 +81,7 @@ type CVIndEpic struct {
 	PauseReason   string               `json:"pauseReason,omitempty"`
 	SpecHash      string               `json:"specHash,omitempty"`
 	NanoRules     []string             `json:"nanoRules"`
+	SteeringNotes []string             `json:"steeringNotes"`
 	Milestones    []CVIndEpicMilestone `json:"milestones"`
 	Progress      CVIndEpicProgress    `json:"progress"`
 	SmartStatus   CVIndEpicSmartStatus `json:"smartStatus"`
@@ -113,6 +118,28 @@ func (c *Client) CVIndEpicPause(ctx context.Context, threadID string) (*CVIndEpi
 func (c *Client) CVIndEpicResume(ctx context.Context, threadID string) (*CVIndEpic, error) {
 	var out CVIndEpic
 	if err := c.do(ctx, "POST", "/api/epic/resume", map[string]any{"threadId": threadID}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CVIndEpicSteer records a new direction adjustment for the active epic.
+func (c *Client) CVIndEpicSteer(ctx context.Context, threadID, direction string) (*CVIndEpic, error) {
+	var out CVIndEpic
+	if err := c.do(ctx, "POST", "/api/epic/steer", map[string]any{"threadId": threadID, "direction": direction}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CVIndEpicAmend applies one or more atomic task/milestone adjustments.
+func (c *Client) CVIndEpicAmend(ctx context.Context, threadID string, ops []map[string]any, reason string) (*CVIndEpic, error) {
+	var out CVIndEpic
+	body := map[string]any{"threadId": threadID, "ops": ops}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	if err := c.do(ctx, "POST", "/api/epic/amend", body, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
