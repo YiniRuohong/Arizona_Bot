@@ -1010,7 +1010,21 @@
             "play": "Воспроизвести"
         },
         "backgroundAgentsRunning_few": "{{count}} агента ещё работают в фоне · продолжат автоматически, когда закончат",
-        "backgroundAgentsRunning_many": "{{count}} агентов ещё работают в фоне · продолжат автоматически, когда закончат"
+        "backgroundAgentsRunning_many": "{{count}} агентов ещё работают в фоне · продолжат автоматически, когда закончат",
+        "epic": {
+            "badge": "EPIC",
+            "phase": {
+                "freeze": "Заморозка",
+                "build": "Сборка",
+                "verify": "Проверка",
+                "converge": "Сведение",
+                "completed": "Завершено"
+            },
+            "paused": "Пауза",
+            "pause": "Пауза",
+            "resume": "Продолжить",
+            "workers": "активно: {{n}}"
+        }
     },
     "reasoning": {
         "thinking": "Думает…",

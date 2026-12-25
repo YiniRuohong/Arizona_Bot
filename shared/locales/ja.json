@@ -994,6 +994,20 @@
         "voice": {
             "pause": "一時停止",
             "play": "再生"
+        },
+        "epic": {
+            "badge": "EPIC",
+            "phase": {
+                "freeze": "仕様凍結",
+                "build": "最小実装",
+                "verify": "決定検証",
+                "converge": "収束完了",
+                "completed": "収束済み"
+            },
+            "paused": "一時停止",
+            "pause": "一時停止",
+            "resume": "再開",
+            "workers": "{{n}} 並列実行中"
         }
     },
     "reasoning": {

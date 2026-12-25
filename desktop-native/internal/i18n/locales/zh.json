@@ -1002,6 +1002,20 @@
         "voice": {
             "pause": "暂停",
             "play": "播放"
+        },
+        "epic": {
+            "badge": "EPIC",
+            "phase": {
+                "freeze": "冻结规范",
+                "build": "极简构建",
+                "verify": "确定性验证",
+                "converge": "收敛交付",
+                "completed": "已收敛"
+            },
+            "paused": "已暂停",
+            "pause": "暂停",
+            "resume": "继续",
+            "workers": "{{n}} 个并行中"
         }
     },
     "reasoning": {

@@ -1004,6 +1004,20 @@
         "voice": {
             "pause": "Pause",
             "play": "Play"
+        },
+        "epic": {
+            "badge": "EPIC",
+            "phase": {
+                "freeze": "Freeze",
+                "build": "Build",
+                "verify": "Verify",
+                "converge": "Converge",
+                "completed": "Converged"
+            },
+            "paused": "Paused",
+            "pause": "Pause",
+            "resume": "Resume",
+            "workers": "{{n}} active"
         }
     },
     "reasoning": {

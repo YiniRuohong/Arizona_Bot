@@ -9,7 +9,7 @@ export interface EpicRouteDeps {
     broadcast: (type: string, data: Record<string, unknown>) => void;
 }
 
-export function registerEpicRoutes(app: express.Express, deps: EpicRouteDeps): void {
+export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps): void {
     const resolveRoot = (dir?: unknown, threadId?: unknown): string | null => {
         if (typeof dir === 'string' && dir.trim()) {
             const found = epic.findEpicRoot(dir);
