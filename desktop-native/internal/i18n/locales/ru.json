@@ -8354,5 +8354,24 @@
             "autoMore": "{{a}}, {{b}} и ещё {{n}}",
             "create": "Создать комнату"
         }
+    },
+    "agentImport": {
+        "title": "Импорт из локальных агентов",
+        "subtitle": "Продолжайте чаты из Claude Code, Codex, Antigravity, MiniMax Code и ZCode в Alma.",
+        "button": "Импорт из агентов",
+        "menuItem": "Импорт из локальных агентов...",
+        "allSources": "Все",
+        "searchPlaceholder": "Поиск по заголовку или пути проекта...",
+        "refresh": "Обновить",
+        "loading": "Сканирование локальных агентов...",
+        "empty": "Локальные чаты агентов не найдены.",
+        "importedBadge": "Импортировано",
+        "openExisting": "Открыть",
+        "selectedCount": "Выбрано: {{count}}",
+        "importAction": "Импортировать",
+        "importing": "Импорт...",
+        "toastSuccess": "Импортировано диалогов: {{count}}",
+        "toastPartial": "Импортировано: {{imported}}, ошибок: {{errors}}",
+        "toastError": "Не удалось импортировать диалоги"
     }
 }

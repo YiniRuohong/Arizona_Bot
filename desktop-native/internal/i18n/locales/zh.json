@@ -8267,5 +8267,24 @@
             "autoMore": "{{a}}、{{b}} 和另外 {{n}} 位",
             "create": "创建房间"
         }
+    },
+    "agentImport": {
+        "title": "从本机 Agent 导入对话",
+        "subtitle": "将 Claude Code、Codex、Antigravity、MiniMax Code、ZCode 的历史对话导入 Alma 并继续聊。",
+        "button": "从本机 Agent 导入",
+        "menuItem": "从本机 Agent 导入对话...",
+        "allSources": "全部",
+        "searchPlaceholder": "按标题或工作目录搜索...",
+        "refresh": "刷新",
+        "loading": "正在扫描本机 Agent 对话...",
+        "empty": "未发现可导入的本机 Agent 对话。",
+        "importedBadge": "已导入",
+        "openExisting": "打开",
+        "selectedCount": "已选 {{count}} 条",
+        "importAction": "导入",
+        "importing": "正在导入...",
+        "toastSuccess": "已导入 {{count}} 条对话",
+        "toastPartial": "已导入 {{imported}} 条，失败 {{errors}} 条",
+        "toastError": "导入对话失败"
     }
 }

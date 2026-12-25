@@ -8291,5 +8291,24 @@
             "autoMore": "{{a}}, {{b}} & {{n}} more",
             "create": "Create room"
         }
+    },
+    "agentImport": {
+        "title": "Import from Local Agents",
+        "subtitle": "Continue conversations from Claude Code, Codex, Antigravity, MiniMax Code, and ZCode in Alma.",
+        "button": "Import from Agents",
+        "menuItem": "Import from Local Agents...",
+        "allSources": "All",
+        "searchPlaceholder": "Search by title or workspace path...",
+        "refresh": "Refresh",
+        "loading": "Scanning local agents...",
+        "empty": "No local agent conversations found.",
+        "importedBadge": "Imported",
+        "openExisting": "Open",
+        "selectedCount": "{{count}} selected",
+        "importAction": "Import",
+        "importing": "Importing...",
+        "toastSuccess": "Imported {{count}} conversation(s)",
+        "toastPartial": "Imported {{imported}}, failed {{errors}}",
+        "toastError": "Failed to import conversations"
     }
 }

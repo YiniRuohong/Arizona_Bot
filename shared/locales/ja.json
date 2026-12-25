@@ -8215,5 +8215,24 @@
             "autoMore": "{{a}}、{{b}} ほか {{n}} 名",
             "create": "ルームを作成"
         }
+    },
+    "agentImport": {
+        "title": "ローカルエージェントからインポート",
+        "subtitle": "Claude Code・Codex・Antigravity・MiniMax Code・ZCode の会話を Alma で続けられます。",
+        "button": "エージェントからインポート",
+        "menuItem": "ローカルエージェントからインポート...",
+        "allSources": "すべて",
+        "searchPlaceholder": "タイトルまたはワークスペースで検索...",
+        "refresh": "更新",
+        "loading": "ローカルエージェントをスキャン中...",
+        "empty": "ローカルエージェントの会話が見つかりません。",
+        "importedBadge": "インポート済み",
+        "openExisting": "開く",
+        "selectedCount": "{{count}} 件選択中",
+        "importAction": "インポート",
+        "importing": "インポート中...",
+        "toastSuccess": "{{count}} 件の会話をインポートしました",
+        "toastPartial": "{{imported}} 件インポート、{{errors}} 件失敗",
+        "toastError": "会話のインポートに失敗しました"
     }
 }
