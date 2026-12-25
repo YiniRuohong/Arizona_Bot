@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alma Muse — Non-Intrusive Local Browser</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icons/icon32.png" alt="">
+      <div>
+        <div class="title">Alma Muse</div>
+        <div class="subtitle" id="modeBadge">零打扰静默模式 · 后台 Alma 标签组</div>
+      </div>
+    </div>
+    <span class="pill idle" id="statusPill">就绪</span>
+  </header>
+
+  <main class="content">
+    <section class="card">
+      <label class="label" for="goalInput">任务目标</label>
+      <textarea id="goalInput" rows="3" placeholder="例如：打开 https://example.org 并告诉我页面主标题，或在后台搜索并整理结果…"></textarea>
+      <label class="label" for="urlInput">起始链接（可选）</label>
+      <input id="urlInput" type="url" placeholder="https://..." autocomplete="off" spellcheck="false">
+      <div class="row actions">
+        <button id="runBtn" class="btn primary">后台静默运行</button>
+        <button id="cloneRunBtn" class="btn" title="克隆你当前正在看的页面到后台 Alma 组静默接力，不打扰当前页">接力当前页</button>
+        <button id="pauseBtn" class="btn" hidden>接管暂停</button>
+        <button id="stopBtn" class="btn danger" hidden>停止</button>
+      </div>
+    </section>
+
+    <section class="card handoff" id="handoffCard" hidden>
+      <div class="handoff-title">需要你接管一步（已自动暂停）</div>
+      <p class="handoff-reason" id="handoffReason"></p>
+      <input id="steerInput" type="text" placeholder="可选：给 Alma 的纠偏/继续提示（如：已登录，请读取订单状态）" autocomplete="off">
+      <div class="row">
+        <button id="focusTabBtn" class="btn">切到 Alma 标签页</button>
+        <button id="resumeBtn" class="btn primary">交还并续跑</button>
+      </div>
+    </section>
+
+    <section class="card result" id="resultCard" hidden>
+      <div class="section-head">已完成（已核验证据）</div>
+      <div class="answer" id="answerText"></div>
+      <div class="evidence" id="evidenceText"></div>
+    </section>
+
+    <section class="card error" id="errorCard" hidden>
+      <div class="section-head">执行异常</div>
+      <div id="errorText"></div>
+    </section>
+
+    <section class="card" id="tabCard" hidden>
+      <div class="row space-between">
+        <div class="tab-meta">
+          <div class="tab-title" id="tabTitle">后台标签页</div>
+          <div class="tab-url" id="tabUrl"></div>
+        </div>
+        <button id="jumpBtn" class="btn small">查看</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">执行轨迹</div>
+      <ul class="timeline" id="timelineList">
+        <li class="empty">尚无步骤记录。运行任务后将在后台静默执行，不抢焦点、不弹黄色调试横幅。</li>
+      </ul>
+    </section>
+
+    <details class="card settings">
+      <summary>模型与静默模式设置</summary>
+      <label class="check-row">
+        <input id="useAlmaModelInput" type="checkbox" checked>
+        <span>优先复用 Alma 已配置模型（零配置开箱即用）</span>
+      </label>
+      <label class="label" for="baseUrlInput">备用 OpenAI 兼容地址（如 Magpie / 本地网关）</label>
+      <input id="baseUrlInput" type="text" placeholder="http://127.0.0.1:3425/v1" autocomplete="off" spellcheck="false">
+      <label class="label" for="modelInput">模型名称</label>
+      <input id="modelInput" type="text" placeholder="auto/deepseek-v4.1-flash" autocomplete="off" spellcheck="false">
+      <label class="label" for="apiKeyInput">API Key / Caller Key</label>
+      <input id="apiKeyInput" type="password" placeholder="留空或填写本地网关密钥" autocomplete="off">
+      <label class="check-row">
+        <input id="strictSilentInput" type="checkbox" checked>
+        <span>严格静默模式（全程不使用 chrome.debugger，零黄色横幅）</span>
+      </label>
+      <div class="row">
+        <button id="saveCfgBtn" class="btn">保存设置</button>
+        <span class="saved-hint" id="savedHint"></span>
+      </div>
+    </details>
+  </main>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>
