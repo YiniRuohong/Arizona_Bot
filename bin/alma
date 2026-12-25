@@ -6642,6 +6642,204 @@ Environment:
         process.exit(1);
     }
 
+    if (cmd === 'epic') {
+        const subcmd = args[1];
+        const wantsJson = args.includes('--json');
+        const flagValue = name => {
+            const idx = args.indexOf(name);
+            return idx !== -1 ? args[idx + 1] : undefined;
+        };
+        const dir = flagValue('--dir') || process.cwd();
+        const threadId = process.env.ALMA_THREAD_ID;
+        const epicCtx = () => ({ dir, ...(threadId ? { threadId } : {}) });
+        const epicQuery = () => `dir=${encodeURIComponent(dir)}${threadId ? `&threadId=${encodeURIComponent(threadId)}` : ''}`;
+        const readContentArg = (val, label) => {
+            if (!val) {
+                console.error(`Error: ${label} is required.`);
+                process.exit(1);
+            }
+            if (val === '-') return fs.readFileSync(0, 'utf8');
+            if (fs.existsSync(val) && fs.statSync(val).isFile()) return fs.readFileSync(val, 'utf8');
+            return val;
+        };
+        const printEpicSnapshot = snap => {
+            if (!snap || !snap.exists) {
+                console.log('No active epic in this workspace. Run `alma epic init --file epic.json` to start one.');
+                return;
+            }
+            const phaseLabel = snap.paused ? `${snap.phase} (PAUSED)` : snap.phase;
+            console.log(`EPIC · ${snap.title} [${phaseLabel}] (${snap.progress.done}/${snap.progress.total})`);
+            if (snap.smartStatus?.headline) {
+                console.log(`  Status: ${snap.smartStatus.headline}${snap.smartStatus.detail ? ` — ${snap.smartStatus.detail}` : ''}`);
+            }
+            for (const m of snap.milestones || []) {
+                console.log(`\n  [${m.status}] ${m.id} · ${m.title} (${m.done}/${m.total})`);
+                for (const t of m.tasks || []) {
+                    const icon =
+                        t.status === 'done' ? '✓' :
+                        t.status === 'in_progress' ? '●' :
+                        t.status === 'verifying' ? '◎' :
+                        t.status === 'rework' ? '↻' :
+                        t.status === 'escalated' ? '!' : '○';
+                    const extra = t.reworkCycles > 0 ? ` (rework ${t.reworkCycles}/${t.maxReworkCycles})` : '';
+                    console.log(`    ${icon} ${t.id} ${t.title} [${t.status}]${extra}`);
+                }
+            }
+        };
+
+        if (subcmd === 'template') {
+            const tpl = await api('GET', '/api/epic/template');
+            console.log(JSON.stringify(tpl, null, 2));
+            return;
+        }
+
+        if (subcmd === 'init') {
+            const content = readContentArg(flagValue('--file'), '--file <epic.json|->');
+            let epicInput;
+            try {
+                epicInput = JSON.parse(content);
+            } catch (e) {
+                console.error(`Error: epic file is not valid JSON — ${e.message}`);
+                process.exit(1);
+            }
+            const snap = await api('POST', '/api/epic/init', {
+                ...epicCtx(),
+                epic: epicInput,
+                force: args.includes('--force'),
+            });
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`✅ Epic "${snap.title}" initialized in [freeze] phase (${snap.progress.total} tasks).`);
+            console.log('Next: freeze the specification with `alma epic freeze --spec spec.md`');
+            return;
+        }
+
+        if (subcmd === 'freeze') {
+            const specArg = flagValue('--spec');
+            const spec = specArg ? readContentArg(specArg, '--spec') : '';
+            const snap = await api('POST', '/api/epic/freeze', { ...epicCtx(), spec });
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`🔒 Epic spec frozen (sha256: ${(snap.specHash || '').slice(0, 12)}…) — entered [build] phase.`);
+            console.log('Next: claim tasks with `alma epic claim`');
+            return;
+        }
+
+        if (subcmd === 'status' || !subcmd) {
+            const snap = await api('GET', `/api/epic?${epicQuery()}`);
+            if (wantsJson) return prettyPrint(snap);
+            printEpicSnapshot(snap);
+            return;
+        }
+
+        if (subcmd === 'claim') {
+            const taskId = flagValue('--task') || (args[2] && !args[2].startsWith('--') ? args[2] : undefined);
+            const workerLabel = flagValue('--worker');
+            const res = await api('POST', '/api/epic/claim', { ...epicCtx(), taskId, workerLabel });
+            if (wantsJson) return prettyPrint(res);
+            console.log(`▶ Claimed ${res.task.id} (${res.milestoneId}: ${res.milestoneTitle}) — ${res.task.title}`);
+            if (res.reworkContext) {
+                console.log(`⚠️ Rework context: ${res.reworkContext}`);
+            }
+            console.log(`Instructions:\n${res.task.instructions}`);
+            if (res.task.acceptance?.length) {
+                console.log(`Acceptance:\n${res.task.acceptance.map(a => `- ${a}`).join('\n')}`);
+            }
+            if (res.nanoRules?.length) {
+                console.log(`Nano Rules:\n${res.nanoRules.map(r => `- ${r}`).join('\n')}`);
+            }
+            return;
+        }
+
+        if (subcmd === 'submit') {
+            const taskId = args[2] && !args[2].startsWith('--') ? args[2] : flagValue('--task');
+            if (!taskId) {
+                console.error('Usage: alma epic submit <taskId> --report <file|text|->');
+                process.exit(1);
+            }
+            const report = readContentArg(flagValue('--report') || 'Submitted', '--report');
+            const snap = await api('POST', '/api/epic/submit', { ...epicCtx(), taskId, report });
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`✅ Submitted ${taskId} — now [verifying]. Run real checks and record via \`alma epic verify ${taskId} --checks ...\`.`);
+            return;
+        }
+
+        if (subcmd === 'verify') {
+            const taskId = args[2] && !args[2].startsWith('--') ? args[2] : flagValue('--task');
+            const checksRaw = flagValue('--checks') || flagValue('--checks-file');
+            if (!taskId || !checksRaw) {
+                console.error('Usage: alma epic verify <taskId> --checks <json|file|->');
+                process.exit(1);
+            }
+            let checks;
+            try {
+                checks = JSON.parse(readContentArg(checksRaw, '--checks'));
+            } catch (e) {
+                console.error(`Error: checks must be valid JSON array — ${e.message}`);
+                process.exit(1);
+            }
+            const snap = await api('POST', '/api/epic/verify', { ...epicCtx(), taskId, checks });
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`🔍 Verified ${taskId} — phase [${snap.phase}], progress ${snap.progress.done}/${snap.progress.total}`);
+            if (snap.smartStatus?.headline) console.log(`   ${snap.smartStatus.headline}`);
+            return;
+        }
+
+        if (subcmd === 'pause') {
+            const snap = await api('POST', '/api/epic/pause', { ...epicCtx(), reason: flagValue('--reason') });
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`⏸ Epic paused${snap.pauseReason ? `: ${snap.pauseReason}` : ''}.`);
+            return;
+        }
+
+        if (subcmd === 'resume') {
+            const snap = await api('POST', '/api/epic/resume', epicCtx());
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`▶ Epic resumed [${snap.phase}].`);
+            return;
+        }
+
+        if (subcmd === 'converge') {
+            const baselineRaw = flagValue('--checks') || flagValue('--checks-file');
+            let baselineResults;
+            if (baselineRaw) {
+                try {
+                    baselineResults = JSON.parse(readContentArg(baselineRaw, '--checks'));
+                } catch (e) {
+                    console.error(`Error: baseline checks must be valid JSON array — ${e.message}`);
+                    process.exit(1);
+                }
+            }
+            const snap = await api('POST', '/api/epic/converge', {
+                ...epicCtx(),
+                baselineResults,
+                summary: flagValue('--summary'),
+                allowEscalated: args.includes('--allow-escalated'),
+            });
+            if (wantsJson) return prettyPrint(snap);
+            console.log(`🏁 Epic "${snap.title}" converged and completed (${snap.progress.done}/${snap.progress.total}).`);
+            return;
+        }
+
+        if (subcmd === 'archive') {
+            const res = await api('POST', '/api/epic/archive', epicCtx());
+            if (wantsJson) return prettyPrint(res);
+            console.log(`📦 Epic archived to: ${res.archivedTo}`);
+            return;
+        }
+
+        if (subcmd === 'delete') {
+            if (!args.includes('--force')) {
+                console.error('Use `alma epic archive` to keep a copy, or re-run with `--force`.');
+                process.exit(1);
+            }
+            await api('DELETE', '/api/epic', epicCtx());
+            console.log('✅ Epic deleted.');
+            return;
+        }
+
+        console.error('Usage: alma epic <template|init|freeze|status|claim|submit|verify|pause|resume|converge|archive|delete>');
+        process.exit(1);
+    }
+
     if (cmd === 'ref' || cmd === 'refs' || cmd === 'reference') {
         const subcmd = args[1];
         const wantsJson = args.includes('--json');
