@@ -271,6 +271,7 @@ import { serializeForUiPreview, stripPtcInnerCallDetailForModel } from './tools/
 import { ptcStats, useGoPtcStats } from './tools/ptcStats';
 import { setTodoChangeCallback, setCurrentThreadId, type TodoState, writeTodos, getTodos, getTodosForThread, mirrorTodoUpdate } from './tools/todoState';
 import * as planWeave from './plan-weave';
+import { registerEpicRoutes } from './epic/routes';
 import { registerReferenceRoutes } from './references/api';
 import { registerLiveTranslateRoutes, type LiveTranslateModelInfo, type LiveTranslateSettings } from './live-translate';
 import { invalidateResolveCache as invalidateReferenceResolveCache } from './references/registry'; // go-bridge(refs)
@@ -9776,6 +9777,12 @@ export class APIServer {
         this.app.post('/api/plan/blocked', this.setPlanBlockedApi.bind(this));
         this.app.post('/api/plan/reset', this.resetPlanApi.bind(this));
         this.app.post('/api/plan/archive', this.archivePlanApi.bind(this));
+
+        // Epic — long-running 4-phase engineering orchestrator (driven by `alma epic` CLI & `/epic` skill)
+        registerEpicRoutes(this.app, {
+            resolveThreadWorkspaceDir: threadId => this.threadWorkspaceDir(threadId),
+            broadcast: (type, data) => this.broadcastThreadSync(type, data),
+        });
 
         // References (双链) — alma:// objects: search/resolve/backlinks (driven by the picker and `alma ref` CLI)
         registerProjectCardRoutes(this.app, (type, data) => this.broadcastThreadSync(type, data));
