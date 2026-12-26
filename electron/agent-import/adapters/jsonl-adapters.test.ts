@@ -251,4 +251,41 @@ describe('Antigravity adapter', () => {
         expect(detail!.messages.some(m => m.text.includes('Internal system injection'))).toBe(false);
         expect(detail!.messages.some(m => m.toolCalls?.[0]?.name === 'run_command')).toBe(true);
     });
+
+    it('rejects dot traversal sessionIds, parses PLANNER_RESPONSE tool_calls, and infers workspace cwd', async () => {
+        const root = makeTempDir('alma-ag-edge-');
+        const repoDir = makeTempDir('alma-ag-repo-');
+        fs.mkdirSync(path.join(repoDir, '.git'), { recursive: true });
+        const srcFile = path.join(repoDir, 'src', 'index.ts');
+        fs.mkdirSync(path.dirname(srcFile), { recursive: true });
+        fs.writeFileSync(srcFile, 'export const x = 1;');
+
+        const logsDir = path.join(root, 'conv-ag-ws', '.system_generated', 'logs');
+        fs.mkdirSync(logsDir, { recursive: true });
+        const lines = [
+            JSON.stringify({
+                source: 'USER_EXPLICIT',
+                type: 'USER_INPUT',
+                created_at: '2026-12-25T18:12:44Z',
+                content: '<USER_REQUEST>\nCheck index.ts\n</USER_REQUEST>',
+            }),
+            JSON.stringify({
+                source: 'MODEL',
+                type: 'PLANNER_RESPONSE',
+                created_at: '2026-12-25T18:12:45Z',
+                content: 'Reading index.ts now.',
+                tool_calls: [{ name: 'read_file', args: { Path: JSON.stringify(srcFile) } }],
+            }),
+        ];
+        fs.writeFileSync(path.join(logsDir, 'transcript.jsonl'), lines.join('\n'), 'utf8');
+
+        const adapter = createAntigravityAdapter(root);
+        expect(await adapter.readSession('.')).toBeNull();
+        expect(await adapter.readSession('..')).toBeNull();
+
+        const detail = await adapter.readSession('conv-ag-ws');
+        expect(detail).not.toBeNull();
+        expect(detail!.cwd).toBe(fs.realpathSync(repoDir));
+        expect(detail!.messages.some(m => m.toolCalls?.[0]?.name === 'read_file')).toBe(true);
+    });
 });

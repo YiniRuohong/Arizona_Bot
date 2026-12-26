@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { pickAutomatedTurnModel } from '../automated-turn-model';
 import { databaseService } from '../database-sqlite';
@@ -53,13 +54,22 @@ function readRecentThreadModels(): Array<string | null> {
     }
 }
 
+function normalizeRealPath(p: string): string {
+    try {
+        return fs.realpathSync(p);
+    } catch {
+        return path.resolve(p);
+    }
+}
+
 function findWorkspacePreferActive(resolvedPath: string): WorkspaceCandidate | undefined {
     const all = databaseService.getAllWorkspaces({
         includeHiddenTemporary: true,
         includeWorktrees: true,
         includeArchived: true,
     });
-    const matches = all.filter(w => !w.remoteHostId && path.resolve(w.path) === resolvedPath);
+    const target = normalizeRealPath(resolvedPath);
+    const matches = all.filter(w => !w.remoteHostId && normalizeRealPath(w.path) === target);
     if (matches.length === 0) return undefined;
     // Prefer an active, non-temporary workspace if multiple rows share the same path.
     const active = matches.find(w => !w.archivedAt && !w.isTemporary);
@@ -173,7 +183,8 @@ export function createAlmaAgentImportDeps(
         getImportedMap: readImportedMapFromDb,
         resolveDefaultModel: resolveDefaultAlmaModel,
         findWorkspaceByPath: findWorkspacePreferActive,
-        createWorkspace: data => databaseService.createWorkspace({ path: data.path, name: data.name }),
+        createWorkspace: data => databaseService.createWorkspace({ path: data.path, name: data.name, showInList: true }),
+        ensureWorkspaceVisible: workspaceId => databaseService.updateWorkspace(workspaceId, { showInList: true }),
         persistImportedThread: persistImportedThreadAtomic,
         broadcast,
     };

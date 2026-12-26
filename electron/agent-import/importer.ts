@@ -11,6 +11,7 @@ export interface WorkspaceCandidate {
     name?: string;
     archivedAt?: string | null;
     isTemporary?: boolean | null;
+    showInList?: boolean | null;
 }
 
 export interface PersistImportedThreadInput {
@@ -35,6 +36,7 @@ export interface ImporterDeps {
     resolveDefaultModel: () => Promise<string | null>;
     findWorkspaceByPath: (resolvedPath: string) => WorkspaceCandidate | undefined;
     createWorkspace: (data: { path: string; name: string }) => WorkspaceCandidate;
+    ensureWorkspaceVisible?: (workspaceId: string) => WorkspaceCandidate | undefined;
     persistImportedThread: (input: PersistImportedThreadInput) => {
         id: string;
         title: string;
@@ -76,15 +78,38 @@ function isPathInside(target: string, base: string): boolean {
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+function tryRealpath(p: string): string {
+    try {
+        return fs.realpathSync(p);
+    } catch {
+        return path.resolve(p);
+    }
+}
+
 export function isSafeProjectWorkspacePath(rawPath: string | undefined, homeDir: string = os.homedir()): string | null {
     if (!rawPath || !rawPath.trim()) return null;
-    const resolved = path.resolve(rawPath.trim());
-    const resolvedHome = path.resolve(homeDir);
+
+    let resolved: string;
+    try {
+        const stat = fs.statSync(path.resolve(rawPath.trim()));
+        if (!stat.isDirectory()) return null;
+        resolved = fs.realpathSync(path.resolve(rawPath.trim()));
+    } catch {
+        return null;
+    }
+
+    const resolvedHome = tryRealpath(homeDir);
     const rootDir = path.parse(resolved).root;
 
     if (resolved === rootDir || resolved === resolvedHome) return null;
 
-    const tmpDirs = new Set<string>([path.resolve(os.tmpdir()), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders']);
+    const tmpDirs = new Set<string>([
+        tryRealpath(os.tmpdir()),
+        tryRealpath('/tmp'),
+        '/private/tmp',
+        '/var/folders',
+        '/private/var/folders',
+    ]);
     for (const tmp of tmpDirs) {
         if (resolved === tmp) return null;
         if (isPathInside(resolved, tmp) && !isPathInside(resolved, resolvedHome)) return null;
@@ -100,13 +125,6 @@ export function isSafeProjectWorkspacePath(rawPath: string | undefined, homeDir:
     ];
     for (const sr of scratchRoots) {
         if (isPathInside(resolved, sr)) return null;
-    }
-
-    try {
-        const stat = fs.statSync(resolved);
-        if (!stat.isDirectory()) return null;
-    } catch {
-        return null;
     }
 
     return resolved;
@@ -152,6 +170,12 @@ export async function importAgentSessions(
                 if (existingWs) {
                     if (!existingWs.archivedAt && !existingWs.isTemporary) {
                         workspaceId = existingWs.id;
+                        if (existingWs.showInList === false && deps.ensureWorkspaceVisible) {
+                            const updated = deps.ensureWorkspaceVisible(existingWs.id);
+                            if (updated) {
+                                deps.broadcast('workspace_updated', updated);
+                            }
+                        }
                     }
                     // If archived or temporary, deliberately leave workspaceId = null
                 } else {

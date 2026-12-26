@@ -172,3 +172,57 @@ func TestAgentImportGating(t *testing.T) {
 		t.Fatalf("expected remote client to hide agent import")
 	}
 }
+
+func TestAgentImportShortPathBoundary(t *testing.T) {
+	if got := agentImportShortPathWithHome("/Users/alice/repo", "/Users/al"); got != "/Users/alice/repo" {
+		t.Fatalf("expected sibling prefix not to collapse to ~, got %q", got)
+	}
+	if got := agentImportShortPathWithHome("/Users/al/repo", "/Users/al"); got != "~/repo" {
+		t.Fatalf("expected child path to collapse to ~/repo, got %q", got)
+	}
+	if got := agentImportShortPathWithHome("/Users/al", "/Users/al"); got != "~" {
+		t.Fatalf("expected exact home to collapse to ~, got %q", got)
+	}
+}
+
+func TestAgentImportAllFailedKeepsDialogOpen(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/agent-import/import" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"imported": []any{},
+				"skipped":  []any{},
+				"errors": []map[string]any{
+					{"agent": "codex", "sessionId": "x-1", "error": "Session has no importable messages"},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	a, _ := liveApp()
+	a.client = api.NewClient(srv.URL)
+	a.agentImport.open = true
+	a.agentImport.sessions = []api.AgentImportSession{{Agent: "codex", SessionID: "x-1", Title: "Empty"}}
+	a.agentImport.selected = map[string]bool{agentImportKey("codex", "x-1"): true}
+
+	a.agentImportRun()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !a.agentImport.importing && a.agentImport.err != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !a.agentImport.open {
+		t.Fatalf("expected dialog to stay open when all imports fail")
+	}
+	if !a.agentImport.selected[agentImportKey("codex", "x-1")] {
+		t.Fatalf("expected selection to remain intact when all imports fail")
+	}
+	if a.agentImport.err == "" {
+		t.Fatalf("expected inline error message when all imports fail")
+	}
+}

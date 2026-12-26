@@ -18,6 +18,7 @@ type agentImportState struct {
 	open         bool
 	fromSettings bool
 	pres         presence
+	presSettings presence
 	loading      bool
 	importing    bool
 	err          string
@@ -125,8 +126,9 @@ func (a *App) agentImportSelectedItems() []api.AgentImportItem {
 	if len(st.selected) == 0 {
 		return nil
 	}
+	visible := a.agentImportFiltered()
 	items := make([]api.AgentImportItem, 0, len(st.selected))
-	for _, s := range st.sessions {
+	for _, s := range visible {
 		if st.selected[agentImportKey(s.Agent, s.SessionID)] {
 			items = append(items, api.AgentImportItem{Agent: s.Agent, SessionID: s.SessionID})
 		}
@@ -157,8 +159,18 @@ func (a *App) agentImportRun() {
 				a.showToast(i18n.T("agentImport.toastError", "Failed to import conversations"))
 				return
 			}
+			if len(res.Imported) == 0 && len(res.Errors) > 0 {
+				errs := make([]string, 0, len(res.Errors))
+				for _, e := range res.Errors {
+					errs = append(errs, e.Error)
+				}
+				a.agentImport.err = strings.Join(errs, "; ")
+				a.showToast(res.Errors[0].Error)
+				return
+			}
 			a.agentImport.selected = map[string]bool{}
 			a.agentImport.open = false
+			a.sbFetchWorkspaces()
 			a.refreshAll()
 			if len(res.Imported) > 0 {
 				targetID := res.Imported[0].ThreadID
@@ -170,8 +182,6 @@ func (a *App) agentImportRun() {
 						"count", itoa(len(res.Imported))))
 				}
 				a.openThread(targetID)
-			} else if len(res.Errors) > 0 {
-				a.showToast(res.Errors[0].Error)
 			}
 		})
 	}()
@@ -194,14 +204,26 @@ func agentImportDisplayName(agentID string) string {
 	}
 }
 
-func agentImportShortPath(raw string) string {
+func agentImportShortPathWithHome(raw, home string) string {
 	if raw == "" {
 		return ""
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(raw, home) {
+	if home == "" {
+		return raw
+	}
+	home = strings.TrimRight(home, string(os.PathSeparator))
+	if raw == home {
+		return "~"
+	}
+	if strings.HasPrefix(raw, home+string(os.PathSeparator)) {
 		return "~" + strings.TrimPrefix(raw, home)
 	}
 	return raw
+}
+
+func agentImportShortPath(raw string) string {
+	home, _ := os.UserHomeDir()
+	return agentImportShortPathWithHome(raw, home)
 }
 
 func agentImportRelTime(iso string) string {
@@ -235,10 +257,14 @@ func agentImportRelTime(iso string) string {
 
 func (a *App) agentImportDialog(c *ui.Context, p *theme.Palette, inSettings bool) {
 	st := &a.agentImport
-	if st.fromSettings != inSettings && !st.pres.shown(false) {
-		return
+	pres := &st.pres
+	if inSettings {
+		pres = &st.presSettings
 	}
 	openHere := st.open && st.fromSettings == inSettings
+	if !pres.shown(openHere) {
+		return
+	}
 	cancel := func() {
 		if !st.importing {
 			st.open = false
@@ -246,7 +272,7 @@ func (a *App) agentImportDialog(c *ui.Context, p *theme.Palette, inSettings bool
 	}
 	T := i18n.T
 
-	msgDialog(c, p, "agent-import-dlg", &st.pres, openHere, cancel, 640, func() {
+	msgDialog(c, p, "agent-import-dlg", pres, openHere, cancel, 640, func() {
 		g4DlgHeader(c, p,
 			T("agentImport.title", "Import from Local Agents"),
 			T("agentImport.subtitle", "Continue conversations from Claude Code, Codex, Antigravity, MiniMax Code, and ZCode in Alma."),
@@ -258,7 +284,7 @@ func (a *App) agentImportDialog(c *ui.Context, p *theme.Palette, inSettings bool
 				in := g3Input(c.Key("agent-import-search"), p, &st.query,
 					T("agentImport.searchPlaceholder", "Search by title or workspace path...")).
 					Grow(1).Basis(0).Radius(swCardRadius).Height(swControlH)
-				if st.focus && st.pres.entering {
+				if st.focus && pres.entering {
 					st.focus = false
 					in.Focus()
 				}
@@ -355,16 +381,7 @@ func (a *App) agentImportDialog(c *ui.Context, p *theme.Palette, inSettings bool
 							if row.Hovered() && !checked {
 								row.Background(p.Muted.Alpha(0.4))
 							}
-							if row.Clicked() && !st.importing {
-								if st.selected == nil {
-									st.selected = map[string]bool{}
-								}
-								if checked {
-									delete(st.selected, k)
-								} else {
-									st.selected[k] = true
-								}
-							}
+							openClicked := false
 							row.Children(func() {
 								// Selection indicator box
 								boxBg := ui.Color{}
@@ -420,6 +437,7 @@ func (a *App) agentImportDialog(c *ui.Context, p *theme.Palette, inSettings bool
 										openBtn := ui.ButtonBase(c.Key("ai-open-"+k)).Height(22).Padding(0, 8).Radius(6).
 											Border(1, p.Border).AlignItems(ui.Center).Label(T("agentImport.openExisting", "Open"))
 										if openBtn.Clicked() {
+											openClicked = true
 											st.open = false
 											a.openThread(tid)
 										}
@@ -430,6 +448,16 @@ func (a *App) agentImportDialog(c *ui.Context, p *theme.Palette, inSettings bool
 									})
 								}
 							})
+							if row.Clicked() && !openClicked && !st.importing {
+								if st.selected == nil {
+									st.selected = map[string]bool{}
+								}
+								if checked {
+									delete(st.selected, k)
+								} else {
+									st.selected[k] = true
+								}
+							}
 						}
 					})
 				})

@@ -41,13 +41,18 @@ describe('isSafeProjectWorkspacePath', () => {
         expect(isSafeProjectWorkspacePath(os.tmpdir(), home)).toBeNull();
         expect(isSafeProjectWorkspacePath(path.join(os.tmpdir(), 'sub'), home)).toBeNull();
         expect(isSafeProjectWorkspacePath(scratch, home)).toBeNull();
-        expect(isSafeProjectWorkspacePath(proj, home)).toBe(path.resolve(proj));
+        expect(isSafeProjectWorkspacePath(proj, home)).toBe(fs.realpathSync(proj));
+
+        // Symlink pointing to $HOME must be rejected
+        const sneakyLink = path.join(home, 'projects', 'link-to-home');
+        fs.symlinkSync(home, sneakyLink);
+        expect(isSafeProjectWorkspacePath(sneakyLink, home)).toBeNull();
     });
 });
 
 describe('importAgentSessions', () => {
     function makeDeps(detail: ExternalSessionDetail, opts?: {
-        existingWorkspaces?: Array<{ id: string; path: string; archivedAt?: string | null; isTemporary?: boolean | null }>;
+        existingWorkspaces?: Array<{ id: string; path: string; archivedAt?: string | null; isTemporary?: boolean | null; showInList?: boolean | null }>;
         importedMap?: Map<string, string>;
         homeDir?: string;
     }) {
@@ -62,6 +67,7 @@ describe('importAgentSessions', () => {
         const registry = new AgentImportRegistry([adapter]);
         const createdThreads: Array<Record<string, unknown>> = [];
         const createdWorkspaces: Array<{ id: string; path: string; name: string }> = [];
+        const shownWorkspaces: string[] = [];
         const broadcasts: Array<{ event: string; payload: unknown }> = [];
 
         const deps: ImporterDeps = {
@@ -69,11 +75,26 @@ describe('importAgentSessions', () => {
             homeDir: opts?.homeDir,
             getImportedMap: () => opts?.importedMap ?? new Map(),
             resolveDefaultModel: async () => 'openai:gpt-5',
-            findWorkspaceByPath: p => opts?.existingWorkspaces?.find(w => path.resolve(w.path) === path.resolve(p)),
+            findWorkspaceByPath: p =>
+                opts?.existingWorkspaces?.find(w => {
+                    const norm = (x: string) => {
+                        try {
+                            return fs.realpathSync(x);
+                        } catch {
+                            return path.resolve(x);
+                        }
+                    };
+                    return norm(w.path) === norm(p);
+                }),
             createWorkspace: data => {
                 const ws = { id: `ws-${createdWorkspaces.length + 1}`, path: data.path, name: data.name };
                 createdWorkspaces.push(ws);
                 return ws;
+            },
+            ensureWorkspaceVisible: id => {
+                shownWorkspaces.push(id);
+                const found = opts?.existingWorkspaces?.find(w => w.id === id);
+                return found ? { ...found, showInList: true } : undefined;
             },
             persistImportedThread: input => {
                 const id = `thread-${createdThreads.length + 1}`;
@@ -86,7 +107,7 @@ describe('importAgentSessions', () => {
             },
         };
 
-        return { deps, createdThreads, createdWorkspaces, broadcasts };
+        return { deps, createdThreads, createdWorkspaces, shownWorkspaces, broadcasts };
     }
 
     it('creates workspace, persists normalized thread atomically with default model/tools/skills, and broadcasts events', async () => {
@@ -155,6 +176,34 @@ describe('importAgentSessions', () => {
 
         expect(result.imported[0].workspaceId).toBeNull();
         expect(createdWorkspaces).toHaveLength(0);
+    });
+
+    it('unhides matching active workspace when showInList is false so imported workspace appears in sidebar', async () => {
+        const home = makeTempDir('alma-home-');
+        const proj = path.join(home, 'work', 'hidden-repo');
+        fs.mkdirSync(proj, { recursive: true });
+        const realProj = fs.realpathSync(proj);
+
+        const detail: ExternalSessionDetail = {
+            agent: 'claude-code',
+            sessionId: 'sess-vis',
+            title: 'Visible work',
+            cwd: realProj,
+            createdAt: '2026-12-25T10:00:00.000Z',
+            updatedAt: '2026-12-25T10:05:00.000Z',
+            sourcePath: '/mock/sess-vis.jsonl',
+            messages: [{ role: 'user', text: 'Hello', timestamp: '2026-12-25T10:00:00.000Z' }],
+        };
+
+        const { deps, shownWorkspaces, broadcasts } = makeDeps(detail, {
+            homeDir: home,
+            existingWorkspaces: [{ id: 'ws-hidden', path: realProj, showInList: false }],
+        });
+        const result = await importAgentSessions(deps, [{ agent: 'claude-code', sessionId: 'sess-vis' }]);
+
+        expect(result.imported[0].workspaceId).toBe('ws-hidden');
+        expect(shownWorkspaces).toEqual(['ws-hidden']);
+        expect(broadcasts.map(b => b.event)).toEqual(['workspace_updated', 'thread_created']);
     });
 
     it('skips already-imported sessions in skip mode and duplicates in default mode', async () => {

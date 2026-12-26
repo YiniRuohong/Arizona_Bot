@@ -10,6 +10,11 @@ import type {
 } from '../types';
 import { deriveTitle, forEachLine, readHeadLines, safeJsonParse, summarizeToolInput } from './jsonl-utils';
 
+interface AntigravityToolCall {
+    name?: string;
+    args?: Record<string, unknown>;
+}
+
 interface AntigravityRecord {
     source?: string;
     type?: string;
@@ -17,6 +22,7 @@ interface AntigravityRecord {
     model?: string;
     content?: string;
     thinking?: string;
+    tool_calls?: AntigravityToolCall[];
     tool_name?: string;
     name?: string;
     arguments?: unknown;
@@ -26,6 +32,70 @@ interface AntigravityRecord {
     error?: unknown;
     cwd?: string;
     workspace?: string;
+}
+
+function unquoteMaybeJsonString(val: unknown): string | null {
+    if (typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (typeof parsed === 'string') return parsed.trim() || null;
+        } catch {}
+    }
+    return trimmed;
+}
+
+function inferProjectRootFromFilePath(rawPath: string): string | null {
+    const resolved = path.resolve(rawPath);
+    const home = os.homedir();
+    const ignoredRoots = [path.join(home, '.gemini'), path.join(home, '.agents'), path.join(home, '.claude'), path.join(home, '.codex')];
+    for (const ig of ignoredRoots) {
+        if (resolved === ig || resolved.startsWith(ig + path.sep)) return null;
+    }
+
+    let cur = resolved;
+    try {
+        const st = fs.statSync(cur);
+        if (!st.isDirectory()) cur = path.dirname(cur);
+    } catch {
+        cur = path.dirname(cur);
+    }
+
+    let realCur = cur;
+    try {
+        realCur = fs.realpathSync(cur);
+    } catch {
+        return null;
+    }
+
+    // Walk up looking for a .git directory/file to find the workspace root
+    let probe = realCur;
+    for (let depth = 0; depth < 12; depth++) {
+        if (fs.existsSync(path.join(probe, '.git'))) {
+            return probe;
+        }
+        const parent = path.dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+    }
+    return null;
+}
+
+function inferCwdFromToolCalls(toolCalls: AntigravityToolCall[] | undefined): string | undefined {
+    if (!Array.isArray(toolCalls)) return undefined;
+    for (const tc of toolCalls) {
+        if (!tc?.args || typeof tc.args !== 'object') continue;
+        for (const key of ['Cwd', 'cwd', 'Path', 'path', 'TargetFile', 'file_path']) {
+            const candidate = unquoteMaybeJsonString(tc.args[key]);
+            if (candidate && path.isAbsolute(candidate)) {
+                const root = inferProjectRootFromFilePath(candidate);
+                if (root) return root;
+            }
+        }
+    }
+    return undefined;
 }
 
 function findTranscriptFile(convDir: string): string | null {
@@ -67,6 +137,9 @@ function scanAntigravitySummary(sessionId: string, filePath: string): ExternalSe
         if (rec.created_at && !createdAt) createdAt = rec.created_at;
         if (rec.model && !model) model = rec.model;
         if ((rec.cwd || rec.workspace) && !cwd) cwd = rec.cwd || rec.workspace;
+        if (!cwd && rec.tool_calls) {
+            cwd = inferCwdFromToolCalls(rec.tool_calls);
+        }
         if (rec.source === 'USER_EXPLICIT' && rec.type === 'USER_INPUT' && typeof rec.content === 'string' && !firstUserText) {
             const cleaned = extractAntigravityUserText(rec.content);
             if (cleaned) firstUserText = cleaned;
@@ -101,6 +174,9 @@ async function parseAntigravityDetail(sessionId: string, filePath: string): Prom
         const ts = rec.created_at || summary.updatedAt;
         if (rec.model) model = rec.model;
         if ((rec.cwd || rec.workspace) && !cwd) cwd = rec.cwd || rec.workspace;
+        if (!cwd && rec.tool_calls) {
+            cwd = inferCwdFromToolCalls(rec.tool_calls);
+        }
 
         if (rec.source === 'USER_EXPLICIT' && rec.type === 'USER_INPUT' && typeof rec.content === 'string') {
             const cleaned = extractAntigravityUserText(rec.content);
@@ -111,8 +187,30 @@ async function parseAntigravityDetail(sessionId: string, filePath: string): Prom
         } else if (rec.source === 'MODEL' && rec.type === 'PLANNER_RESPONSE') {
             const text = typeof rec.content === 'string' ? rec.content.trim() : '';
             const reasoning = typeof rec.thinking === 'string' ? rec.thinking.trim() : undefined;
-            if (text || reasoning) {
-                messages.push({ role: 'assistant', text, reasoning, timestamp: ts });
+            const toolCalls: ExternalToolCall[] = [];
+            if (Array.isArray(rec.tool_calls)) {
+                for (const tc of rec.tool_calls) {
+                    if (!tc || typeof tc !== 'object') continue;
+                    const normalizedArgs: Record<string, unknown> = {};
+                    if (tc.args && typeof tc.args === 'object') {
+                        for (const [k, v] of Object.entries(tc.args)) {
+                            normalizedArgs[k] = unquoteMaybeJsonString(v) ?? v;
+                        }
+                    }
+                    toolCalls.push({
+                        name: typeof tc.name === 'string' ? tc.name : 'tool',
+                        inputSummary: summarizeToolInput(normalizedArgs),
+                    });
+                }
+            }
+            if (text || reasoning || toolCalls.length > 0) {
+                messages.push({
+                    role: 'assistant',
+                    text,
+                    reasoning,
+                    toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
+                    timestamp: ts,
+                });
             }
         } else if (rec.source === 'MODEL' && rec.type === 'GENERIC') {
             const toolName = rec.tool_name || rec.name;
@@ -178,7 +276,7 @@ export function createAntigravityAdapter(
 
         async readSession(sessionId: string): Promise<ExternalSessionDetail | null> {
             const safeId = path.basename(sessionId);
-            if (!safeId || safeId !== sessionId) return null;
+            if (!safeId || safeId === '.' || safeId === '..' || safeId !== sessionId) return null;
             const filePath = findTranscriptFile(path.join(rootDir, safeId));
             if (!filePath) return null;
             return parseAntigravityDetail(safeId, filePath);
