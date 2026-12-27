@@ -8,6 +8,7 @@ import { execSync as _execSync, execFileSync as _execFileSync, spawn as _spawn }
 import _os from 'os';
 import _path from 'path';
 import _fs from 'fs';
+import _crypto from 'crypto';
 import { fileURLToPath as _fileURLToPath } from 'url';
 
 const BASE_URL = process.env.ALMA_API_URL || 'http://localhost:23001';
@@ -1866,6 +1867,13 @@ Usage:
   alma cron enable <id>                 Enable a cron job
   alma cron disable <id>                Disable a cron job
   alma cron history <id> [--json] [--limit N]  Show job run history (start, duration, result; ✅ done, ⏭️ nothing to report, ❌ failed, ⏳ running; --json: whole results)
+
+  alma proactive digest [--json]        Due follow-ups, open commitments, and webmail patrol status
+  alma proactive followups [--due|--all|--json]  List tracked follow-ups
+  alma proactive followup add "<title>" [--due <2h|1d|tomorrow|ISO>] [--context "..."] [--source chat|mail|memory|task] [--cron <sched>]
+  alma proactive followup done|dismiss|nudge <id> [--note "..."]
+  alma proactive followup snooze <id> <2h|1d|tomorrow|ISO>
+  alma proactive mail-watch status|enable|disable|seen  Manage silent Chrome webmail patrol
 
   alma secret list                      List stored secrets (names only — values are write-only)
   alma secret set <NAME> [--note ".."] [--no-env]  Store a secret (value from stdin); env:on injects $NAME into agent shells
@@ -11373,6 +11381,11 @@ Without --squad: the squad for this folder, or the only one.`;
         process.exit(1);
     }
 
+    if (cmd === 'proactive') {
+        await proactiveCommand(args.slice(1));
+        return;
+    }
+
     if (cmd === 'cron') {
         const subcmd = args[1];
 
@@ -16776,6 +16789,391 @@ Options:
     }
 
     console.error(`Unknown command: ${cmd}. Run 'alma help' for usage.`);
+    process.exit(1);
+}
+
+// ── Proactive Follow-up Ledger & Webmail Patrol ──────────────────────────────
+
+const PROACTIVE_NUDGE_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+const PROACTIVE_SOURCES = new Set(['chat', 'mail', 'memory', 'task']);
+
+function proactiveDir() {
+    if (process.env.ALMA_USER_DATA_DIR) {
+        return _path.join(process.env.ALMA_USER_DATA_DIR, 'proactive');
+    }
+    return _path.join(_os.homedir(), '.config', 'alma', 'proactive');
+}
+
+function readProactiveJson(filename, fallback) {
+    const file = _path.join(proactiveDir(), filename);
+    try {
+        const raw = _fs.readFileSync(file, 'utf8');
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : fallback;
+    } catch {
+        return fallback;
+    }
+}
+
+function writeProactiveJson(filename, data) {
+    const dir = proactiveDir();
+    _fs.mkdirSync(dir, { recursive: true });
+    const file = _path.join(dir, filename);
+    const tmp = `${file}.${process.pid}.${_crypto.randomBytes(4).toString('hex')}.tmp`;
+    _fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    _fs.renameSync(tmp, file);
+}
+
+function loadFollowupsStore() {
+    const data = readProactiveJson('followups.json', { version: 1, items: [] });
+    return {
+        version: 1,
+        items: Array.isArray(data.items) ? data.items : [],
+    };
+}
+
+function loadProactiveConfig() {
+    const data = readProactiveJson('config.json', { version: 1, mailWatch: null });
+    return {
+        version: 1,
+        mailWatch: data.mailWatch && typeof data.mailWatch === 'object' ? data.mailWatch : null,
+    };
+}
+
+function parseProactiveDue(raw, now = new Date()) {
+    const s = String(raw || '').trim();
+    if (!s) throw new Error('Invalid --due value: empty');
+    if (s.toLowerCase() === 'tomorrow') {
+        const d = new Date(now.getTime());
+        d.setDate(d.getDate() + 1);
+        d.setHours(9, 0, 0, 0);
+        return d.toISOString();
+    }
+    const rel = s.match(/^(\d+)(m|h|d)$/i);
+    if (rel) {
+        const n = parseInt(rel[1], 10);
+        const unit = rel[2].toLowerCase();
+        const mult = unit === 'm' ? 60_000 : unit === 'h' ? 3_600_000 : 86_400_000;
+        return new Date(now.getTime() + n * mult).toISOString();
+    }
+    const parsed = new Date(s);
+    if (Number.isNaN(parsed.getTime())) {
+        throw new Error(`Invalid --due value: "${raw}". Use 2h, 1d, tomorrow, or an ISO timestamp.`);
+    }
+    return parsed.toISOString();
+}
+
+function resolveFollowupItem(items, id) {
+    const exact = items.find(i => i.id === id);
+    if (exact) return exact;
+    const matches = items.filter(i => typeof i.id === 'string' && i.id.startsWith(id));
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+        console.error(`❌ Ambiguous follow-up id "${id}" (matches ${matches.length} items)`);
+        process.exit(1);
+    }
+    console.error(`❌ Follow-up not found: ${id}`);
+    process.exit(1);
+}
+
+async function tryDisableCronJob(cronJobId) {
+    if (!cronJobId) return;
+    try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (process.env.ALMA_TURN_TOKEN) headers['X-Alma-Turn-Token'] = process.env.ALMA_TURN_TOKEN;
+        if (process.env.ALMA_TOOL_CALL_ID) headers['X-Alma-Tool-Call-Id'] = process.env.ALMA_TOOL_CALL_ID;
+        if (process.env.ALMA_THREAD_ID) headers['X-Alma-Thread-Id'] = process.env.ALMA_THREAD_ID;
+        await fetch(`${BASE_URL}/api/cron/jobs/${cronJobId}/toggle`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ enabled: false }),
+        });
+    } catch {
+        // Tolerate 404 or offline server when cleaning up a linked cron job
+    }
+}
+
+function isDueItem(item, nowMs) {
+    if (item.status !== 'open' && item.status !== 'snoozed') return false;
+    if (!item.dueAt) return false;
+    const t = Date.parse(item.dueAt);
+    return !Number.isNaN(t) && t <= nowMs;
+}
+
+function isRecentlyNudged(item, nowMs) {
+    if (!item.lastNudgedAt) return false;
+    const t = Date.parse(item.lastNudgedAt);
+    return !Number.isNaN(t) && nowMs - t < PROACTIVE_NUDGE_COOLDOWN_MS;
+}
+
+async function proactiveCommand(subArgs) {
+    const sub = subArgs[0];
+    const asJson = subArgs.includes('--json');
+
+    if (!sub || sub === 'help' || sub === '--help' || sub === '-h') {
+        console.log('Usage:');
+        console.log('  alma proactive digest [--json]');
+        console.log('  alma proactive followups [--due] [--all] [--json]');
+        console.log('  alma proactive followup add "<title>" [--due <2h|1d|tomorrow|ISO>] [--context "..."] [--source chat|mail|memory|task] [--cron <sched>] [--schedule-type at|every|cron] [--json]');
+        console.log('  alma proactive followup done <id> [--note "..."] [--json]');
+        console.log('  alma proactive followup dismiss <id> [--json]');
+        console.log('  alma proactive followup snooze <id> <2h|1d|tomorrow|ISO> [--json]');
+        console.log('  alma proactive followup nudge <id> [--json]');
+        console.log('  alma proactive mail-watch status|enable|disable|seen ...');
+        return;
+    }
+
+    if (sub === 'digest') {
+        const now = new Date();
+        const nowMs = now.getTime();
+        const store = loadFollowupsStore();
+        const cfg = loadProactiveConfig();
+        const active = store.items.filter(i => i.status === 'open' || i.status === 'snoozed');
+        const due = active
+            .filter(i => isDueItem(i, nowMs))
+            .map(i => ({ ...i, recentlyNudged: isRecentlyNudged(i, nowMs) }));
+        const upcoming = active.filter(i => {
+            if (!i.dueAt) return false;
+            const t = Date.parse(i.dueAt);
+            return !Number.isNaN(t) && t > nowMs && t <= nowMs + 24 * 3_600_000;
+        });
+        const recentOpen = active.filter(i => !i.dueAt).slice(0, 10);
+        const payload = {
+            now: now.toISOString(),
+            openCount: active.length,
+            due,
+            upcoming,
+            recentOpen,
+            mailWatch: cfg.mailWatch,
+        };
+        if (asJson) {
+            console.log(JSON.stringify(payload, null, 2));
+            return;
+        }
+        console.log(`Proactive digest (${active.length} open, ${due.length} due, ${upcoming.length} upcoming 24h)`);
+        if (due.length) {
+            console.log('Due:');
+            for (const i of due) {
+                const quiet = i.recentlyNudged ? ' [nudged recently]' : '';
+                console.log(`  - ${i.id}  ${i.title}  (due: ${i.dueAt})${quiet}`);
+            }
+        }
+        if (upcoming.length) {
+            console.log('Upcoming (24h):');
+            for (const i of upcoming) {
+                console.log(`  - ${i.id}  ${i.title}  (due: ${i.dueAt})`);
+            }
+        }
+        if (recentOpen.length) {
+            console.log('Open (no due date):');
+            for (const i of recentOpen) {
+                console.log(`  - ${i.id}  ${i.title}`);
+            }
+        }
+        const mw = cfg.mailWatch;
+        console.log(`Webmail patrol: ${mw?.enabled ? `on (${mw.url}, ${mw.scheduleType}:${mw.schedule})` : 'off'}`);
+        return;
+    }
+
+    if (sub === 'followups') {
+        const onlyDue = subArgs.includes('--due');
+        const showAll = subArgs.includes('--all');
+        const nowMs = Date.now();
+        const store = loadFollowupsStore();
+        let items = store.items;
+        if (onlyDue) {
+            items = items.filter(i => isDueItem(i, nowMs));
+        } else if (!showAll) {
+            items = items.filter(i => i.status === 'open' || i.status === 'snoozed');
+        }
+        if (asJson) {
+            console.log(JSON.stringify(items, null, 2));
+            return;
+        }
+        if (items.length === 0) {
+            console.log(onlyDue ? 'No due follow-ups.' : 'No open follow-ups.');
+            return;
+        }
+        for (const i of items) {
+            const dueStr = i.dueAt ? `  due:${i.dueAt}` : '';
+            const cronStr = i.cronJobId ? `  cron:${i.cronJobId.slice(0, 8)}` : '';
+            console.log(`${i.id}  [${i.status}]  ${i.title}${dueStr}${cronStr}`);
+        }
+        return;
+    }
+
+    if (sub === 'followup') {
+        const action = subArgs[1];
+        const rest = subArgs.slice(2);
+
+        if (action === 'add') {
+            let title = '';
+            let dueRaw = null;
+            let context = '';
+            let source = 'chat';
+            let cronSchedule = null;
+            let scheduleType = 'cron';
+
+            for (let i = 0; i < rest.length; i++) {
+                const a = rest[i];
+                if (a === '--json') continue;
+                if (a === '--due' && rest[i + 1] !== undefined) dueRaw = rest[++i];
+                else if (a === '--context' && rest[i + 1] !== undefined) context = rest[++i];
+                else if (a === '--source' && rest[i + 1] !== undefined) source = rest[++i];
+                else if (a === '--cron' && rest[i + 1] !== undefined) cronSchedule = rest[++i];
+                else if (a === '--schedule-type' && rest[i + 1] !== undefined) scheduleType = rest[++i];
+                else if (!a.startsWith('--') && !title) title = a;
+            }
+            if (!title) {
+                console.error('Usage: alma proactive followup add "<title>" [--due <2h|1d|tomorrow|ISO>] [--context "..."] [--source chat|mail|memory|task] [--cron <sched>]');
+                process.exit(1);
+            }
+            if (!PROACTIVE_SOURCES.has(source)) {
+                console.error(`❌ Invalid --source "${source}". Must be one of: chat, mail, memory, task`);
+                process.exit(1);
+            }
+            let dueAt = null;
+            if (dueRaw !== null) {
+                try {
+                    dueAt = parseProactiveDue(dueRaw);
+                } catch (err) {
+                    console.error(`❌ ${err instanceof Error ? err.message : String(err)}`);
+                    process.exit(1);
+                }
+            }
+
+            const nowIso = new Date().toISOString();
+            const id = `fu_${_crypto.randomBytes(4).toString('hex')}`;
+            let cronJobId = null;
+            if (cronSchedule) {
+                const promptLines = [
+                    `Follow up on tracked item ${id}: ${title}`,
+                    context ? `Context: ${context}` : '',
+                    `Check the current status. If there is an update or something the user needs to know, tell them concisely and run \`alma proactive followup done ${id}\` if it is resolved (or \`alma proactive followup nudge ${id}\` if still open). If nothing needs attention yet, reply "(no output)".`,
+                ].filter(Boolean);
+                const cronPayload = {
+                    agentTurn: promptLines.join('\n'),
+                    viaAgent: true,
+                    ...(process.env.ALMA_THREAD_ID ? { sourceThreadId: process.env.ALMA_THREAD_ID } : {}),
+                };
+                const createdJob = await api('POST', '/api/cron/jobs', {
+                    name: `Follow-up: ${title.slice(0, 60)}`,
+                    scheduleType,
+                    schedule: cronSchedule,
+                    executionMode: 'isolated',
+                    payload: cronPayload,
+                });
+                cronJobId = createdJob?.id || null;
+            }
+
+            const item = {
+                id,
+                title,
+                context,
+                dueAt,
+                source,
+                sourceThreadId: process.env.ALMA_THREAD_ID || null,
+                cronJobId,
+                status: 'open',
+                nudgeCount: 0,
+                lastNudgedAt: null,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+            };
+            const store = loadFollowupsStore();
+            store.items.push(item);
+            writeProactiveJson('followups.json', store);
+
+            if (asJson) {
+                console.log(JSON.stringify(item, null, 2));
+            } else {
+                console.log(`✅ Follow-up added: ${item.id}  ${item.title}${dueAt ? ` (due ${dueAt})` : ''}${cronJobId ? ` [cron:${cronJobId.slice(0, 8)}]` : ''}`);
+            }
+            return;
+        }
+
+        if (action === 'done' || action === 'dismiss') {
+            let id = '';
+            let note = '';
+            for (let i = 0; i < rest.length; i++) {
+                if (rest[i] === '--json') continue;
+                if (rest[i] === '--note' && rest[i + 1] !== undefined) note = rest[++i];
+                else if (!rest[i].startsWith('--') && !id) id = rest[i];
+            }
+            if (!id) {
+                console.error(`Usage: alma proactive followup ${action} <id> [--note "..."]`);
+                process.exit(1);
+            }
+            const store = loadFollowupsStore();
+            const item = resolveFollowupItem(store.items, id);
+            item.status = action === 'done' ? 'done' : 'dismissed';
+            if (note) item.note = note;
+            item.updatedAt = new Date().toISOString();
+            writeProactiveJson('followups.json', store);
+            if (item.cronJobId) await tryDisableCronJob(item.cronJobId);
+            if (asJson) {
+                console.log(JSON.stringify(item, null, 2));
+            } else {
+                console.log(`✅ Follow-up ${item.status}: ${item.id}  ${item.title}`);
+            }
+            return;
+        }
+
+        if (action === 'snooze') {
+            const positional = rest.filter(a => a !== '--json');
+            const id = positional[0];
+            const dueRaw = positional[1];
+            if (!id || !dueRaw) {
+                console.error('Usage: alma proactive followup snooze <id> <2h|1d|tomorrow|ISO>');
+                process.exit(1);
+            }
+            let dueAt;
+            try {
+                dueAt = parseProactiveDue(dueRaw);
+            } catch (err) {
+                console.error(`❌ ${err instanceof Error ? err.message : String(err)}`);
+                process.exit(1);
+            }
+            const store = loadFollowupsStore();
+            const item = resolveFollowupItem(store.items, id);
+            item.dueAt = dueAt;
+            item.status = 'snoozed';
+            item.updatedAt = new Date().toISOString();
+            writeProactiveJson('followups.json', store);
+            if (asJson) {
+                console.log(JSON.stringify(item, null, 2));
+            } else {
+                console.log(`✅ Follow-up snoozed until ${dueAt}: ${item.id}`);
+            }
+            return;
+        }
+
+        if (action === 'nudge') {
+            const id = rest.find(a => !a.startsWith('--'));
+            if (!id) {
+                console.error('Usage: alma proactive followup nudge <id>');
+                process.exit(1);
+            }
+            const store = loadFollowupsStore();
+            const item = resolveFollowupItem(store.items, id);
+            const nowIso = new Date().toISOString();
+            item.nudgeCount = (Number(item.nudgeCount) || 0) + 1;
+            item.lastNudgedAt = nowIso;
+            item.updatedAt = nowIso;
+            writeProactiveJson('followups.json', store);
+            if (asJson) {
+                console.log(JSON.stringify(item, null, 2));
+            } else {
+                console.log(`✅ Recorded nudge #${item.nudgeCount} for ${item.id}`);
+            }
+            return;
+        }
+
+        console.error(`Unknown proactive followup action: ${action || '(none)'}`);
+        process.exit(1);
+    }
+
+    console.error(`Unknown proactive subcommand: ${sub}`);
     process.exit(1);
 }
 
