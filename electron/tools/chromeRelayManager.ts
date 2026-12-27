@@ -696,6 +696,67 @@ export class ChromeRelayManager {
         return this.sendRequest('tabs.navigate', { tabId, url });
     }
 
+    async visualTask(params: {
+        goal: string;
+        url?: string;
+        tabId?: number;
+        maxSteps?: number;
+        fromCurrentTab?: boolean;
+    }): Promise<Record<string, unknown>> {
+        const started = await this.sendRequest('muse.start', {
+            goal: params.goal,
+            ...(params.url ? { url: params.url } : {}),
+            ...(params.tabId !== undefined ? { tabId: params.tabId } : {}),
+            ...(params.maxSteps !== undefined ? { maxSteps: params.maxSteps } : {}),
+            ...(params.fromCurrentTab ? { fromCurrentTab: true } : {}),
+            mode: 'visual',
+            front: true,
+        });
+        const deadline = Date.now() + 180_000;
+        let st = started as Record<string, unknown> | undefined;
+        while (st && st.phase === 'running' && Date.now() < deadline) {
+            await new Promise(r => setTimeout(r, 900));
+            st = (await this.sendRequest('muse.status', {})) as Record<string, unknown> | undefined;
+        }
+        const cur = st || { phase: 'error', error: 'Visual task returned no state' };
+        return {
+            phase: String(cur.phase || 'error'),
+            ...(cur.phase === 'running' ? { stillRunning: true } : {}),
+            ...(cur.tabId ? { tab: `t${cur.tabId}` } : {}),
+            step: `${cur.step ?? 0}/${cur.maxSteps ?? params.maxSteps ?? 12}`,
+            ...(cur.url ? { url: cur.url } : {}),
+            ...(cur.title ? { title: cur.title } : {}),
+            ...(cur.action ? { action: cur.action } : {}),
+            ...(cur.handoffReason ? { handoffReason: cur.handoffReason } : {}),
+            ...(cur.answer ? { answer: cur.answer } : {}),
+            ...(cur.evidence ? { evidence: cur.evidence } : {}),
+            ...(cur.error ? { error: cur.error } : {}),
+        };
+    }
+
+    async clickAt(
+        tabId: number,
+        x: number,
+        y: number,
+        opts: { text?: string; pressEnter?: boolean; double?: boolean; button?: string; label?: string } = {}
+    ): Promise<{ success: boolean; x?: number; y?: number; snapped?: boolean; target?: string; error?: string }> {
+        try {
+            const method = opts.text !== undefined ? 'visual.type' : 'visual.click';
+            return await this.sendRequest(method, {
+                tabId,
+                x,
+                y,
+                ...(opts.text !== undefined ? { text: opts.text } : {}),
+                ...(opts.pressEnter ? { pressEnter: true } : {}),
+                ...(opts.double ? { double: true } : {}),
+                ...(opts.button ? { button: opts.button } : {}),
+                ...(opts.label ? { label: opts.label } : {}),
+            });
+        } catch (err) {
+            return { success: false, error: err instanceof Error ? err.message : String(err) };
+        }
+    }
+
     async screenshot(tabId?: number): Promise<{
         success: boolean;
         image_base64?: string;

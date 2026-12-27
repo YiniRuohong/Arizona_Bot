@@ -10,6 +10,9 @@
 import { attach, attachedTabs, capture, detach, dropKept, forget, keep, onAttached, release, send, state } from "./cdp.js";
 import { closeOwn, listed, open, ours, run, said, tabFor } from "./agent.js";
 import { STORE } from "./build.js";
+import { cursorClick, cursorGlide, cursorState, probePoint } from "./cursor.js";
+import { click as humanClick, planCurve, type as humanType } from "./human.js";
+import { press as humanPress } from "./keys.js";
 import { focusAlmaTab, getMuseConfig, getMuseState, pauseMuseTask, resumeMuseTask, saveMuseConfig, startMuseTask, stopMuseTask } from "./muse.js";
 import { silentAct, silentObserve } from "./silent.js";
 
@@ -322,6 +325,37 @@ async function command(method, p) {
       await detach(p.tabId);
       return { detached: true };
 
+    case "visual.click":
+    case "visual.type": {
+      need(p, "tabId");
+      const tabId = Number(p.tabId);
+      if (session && !(await ours(await chrome.tabs.get(tabId)))) throw new Error("That tab is the user's own: an agent works in tabs of its own.");
+      const x = Number(p.x);
+      const y = Number(p.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) throw new Error("Valid x and y coordinates are required.");
+      const t = await attach(tabId);
+      try {
+        const probe = await probePoint(tabId, Math.round(x), Math.round(y));
+        const label = p.label || (method === "visual.type" ? "输入内容" : probe.name ? `点击 ${probe.name}` : "点击");
+        await humanClick(t, probe.x, probe.y, {
+          fast: true,
+          double: p.double === true,
+          button: p.button || "left",
+          label,
+          onGlide: (c) => void cursorGlide(tabId, c),
+          onClick: (i) => void cursorClick(tabId, i),
+        });
+        if (method === "visual.type" && typeof p.text === "string" && !t.stoppedByUser) {
+          void cursorState(tabId, { x: probe.x, y: probe.y, label: p.label || "输入中…" });
+          await humanType(t, p.text, { fast: true, press: (k) => humanPress(t, k) });
+          if (p.pressEnter === true && !t.stoppedByUser) await humanPress(t, "Enter");
+        }
+        return { success: true, x: probe.x, y: probe.y, snapped: probe.snapped, target: probe.name || "" };
+      } finally {
+        release(tabId);
+      }
+    }
+
     case "cdp.send": {
       need(p, "tabId", "method");
       // an agent's never goes to a tab of the user's, whatever Alma asks
@@ -329,7 +363,28 @@ async function command(method, p) {
       const t = await attach(p.tabId);
       if (!session) t.person = true;
       try {
-        return (await send(p.tabId, p.method, p.params || {})) || {};
+        const params = p.params || {};
+        if (p.method === "Input.dispatchMouseEvent" && Number.isFinite(Number(params.x)) && Number.isFinite(Number(params.y))) {
+          const mx = Number(params.x);
+          const my = Number(params.y);
+          if (params.type === "mouseMoved") {
+            const from = t.mouse || { x: Math.max(16, mx - 120), y: Math.max(16, my - 80) };
+            void cursorGlide(p.tabId, { ...planCurve(from, { x: mx, y: my }, { fast: true }), label: "" });
+            t.mouse = { x: mx, y: my };
+          } else if (params.type === "mousePressed") {
+            if (!t.mouse || Math.hypot(t.mouse.x - mx, t.mouse.y - my) > 8) {
+              const from = t.mouse || { x: Math.max(16, mx - 120), y: Math.max(16, my - 80) };
+              void cursorGlide(p.tabId, { ...planCurve(from, { x: mx, y: my }, { fast: true }), label: "点击" });
+            }
+            void cursorClick(p.tabId, { x: mx, y: my, double: Number(params.clickCount) >= 2, label: "点击" });
+            t.mouse = { x: mx, y: my };
+          } else if (params.type === "mouseWheel") {
+            void cursorState(p.tabId, { x: mx, y: my, label: "滚动页面" });
+          }
+        } else if (p.method === "Input.insertText" || (p.method === "Input.dispatchKeyEvent" && params.type === "keyDown")) {
+          void cursorState(p.tabId, { label: "输入中…" });
+        }
+        return (await send(p.tabId, p.method, params)) || {};
       } finally {
         if (p.method === "Page.startScreencast") keep(p.tabId, true);
         else if (p.method === "Page.stopScreencast") keep(p.tabId, false);

@@ -31,6 +31,8 @@ import {
 import {
     chromeRelayListTabsTool,
     chromeRelayNavigateTool,
+    chromeRelayVisualTaskTool,
+    chromeRelayClickAtTool,
     chromeRelayClickTool,
     chromeRelayTypeTool,
     chromeRelayScreenshotTool,
@@ -98,6 +100,8 @@ const rawBuiltInTools = {
     BrowserClose: browserCloseTool,
     // Chrome Relay (control user's real Chrome browser via extension)
     ChromeRelayListTabs: chromeRelayListTabsTool,
+    ChromeRelayVisualTask: chromeRelayVisualTaskTool,
+    ChromeRelayClickAt: chromeRelayClickAtTool,
     ChromeRelayNavigate: chromeRelayNavigateTool,
     ChromeRelayClick: chromeRelayClickTool,
     ChromeRelayType: chromeRelayTypeTool,

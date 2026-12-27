@@ -49,7 +49,7 @@ const chromeRelayNavigateOutput = z.object({
 
 export const chromeRelayNavigateTool = tool({
     description:
-        "Open a URL in the user's own Chrome, signed in as they are, in a tab of your own behind the one they are looking at. If tabId is omitted, creates a new tab; a tab of the user's is left as it is and its page opens in a tab of yours. Open and operate pages in the sidebar browser (BrowserOpen) first, and use this when the user asks for their Chrome, the task is about a page already open there, or the sidebar browser cannot do the job (e.g. it lacks a login). Use ChromeRelayListTabs first to see available tabs.",
+        "Open a URL in the user's own Chrome, signed in as they are, in a tab of your own behind the one they are looking at. If tabId is omitted, creates a new tab; a tab of the user's is left as it is and its page opens in a tab of yours. For multi-step interactive browser tasks in the user's Chrome (opening a site and searching/clicking/filling), prefer ChromeRelayVisualTask so a visible tab opens and the user watches the virtual cursor operate live.",
     inputSchema: zodSchema(chromeRelayNavigateInput),
     outputSchema: zodSchema(chromeRelayNavigateOutput),
     execute: async ({ tabId, url }) => {
@@ -59,6 +59,73 @@ export const chromeRelayNavigateTool = tool({
         }
         const result = await chromeRelayManager.navigate(tabId, url);
         return { ...result, tabId };
+    },
+});
+
+// ---- ChromeRelayVisualTask ----
+
+const chromeRelayVisualTaskInput = z.object({
+    goal: z.string().describe('The user goal to accomplish visually in their Chrome browser (e.g. "Open https://github.com and search for alma")'),
+    url: z.string().optional().describe('Optional starting URL to open in a visible Alma tab'),
+    tabId: z.number().optional().describe('Optional existing Alma tab ID to reuse'),
+    maxSteps: z.number().optional().default(12).describe('Maximum visual steps (default 12)'),
+    fromCurrentTab: z.boolean().optional().default(false).describe('Clone the user current active tab into a new Alma tab to continue from it'),
+});
+
+const chromeRelayVisualTaskOutput = z.object({
+    phase: z.string(),
+    tab: z.string().optional(),
+    step: z.string().optional(),
+    url: z.string().optional(),
+    title: z.string().optional(),
+    action: z.string().optional(),
+    handoffReason: z.string().optional(),
+    answer: z.string().optional(),
+    evidence: z.string().optional(),
+    error: z.string().optional(),
+    stillRunning: z.boolean().optional(),
+});
+
+export const chromeRelayVisualTaskTool = tool({
+    description:
+        "PREFERRED tool when the user asks to do something in their real Chrome browser (e.g. '用我的浏览器打开…并搜索/点击/操作'). " +
+        "Opens a visible Alma tab in their Chrome and autonomously drives an independent visual virtual cursor (smooth Bezier gliding, click ripples, human-like typing, 1:1 visual screenshots, batched micro-actions) without touching the user's physical mouse. " +
+        "Automatically pauses with phase='paused' and handoffReason if login/2FA/CAPTCHA/payment is needed.",
+    inputSchema: zodSchema(chromeRelayVisualTaskInput),
+    outputSchema: zodSchema(chromeRelayVisualTaskOutput),
+    execute: async ({ goal, url, tabId, maxSteps, fromCurrentTab }) => {
+        return chromeRelayManager.visualTask({ goal, url, tabId, maxSteps, fromCurrentTab }) as Promise<z.infer<typeof chromeRelayVisualTaskOutput>>;
+    },
+});
+
+// ---- ChromeRelayClickAt ----
+
+const chromeRelayClickAtInput = z.object({
+    tabId: z.number().describe('Tab ID'),
+    x: z.number().describe('Viewport CSS X coordinate to click'),
+    y: z.number().describe('Viewport CSS Y coordinate to click'),
+    text: z.string().optional().describe('Optional text to type after clicking'),
+    pressEnter: z.boolean().optional().default(false).describe('Press Enter after typing'),
+    double: z.boolean().optional().default(false).describe('Double-click instead of single click'),
+    label: z.string().optional().describe('Short label shown beside the virtual cursor (e.g. "点击搜索")'),
+});
+
+const chromeRelayClickAtOutput = z.object({
+    success: z.boolean(),
+    x: z.number().optional(),
+    y: z.number().optional(),
+    snapped: z.boolean().optional(),
+    target: z.string().optional(),
+    error: z.string().optional(),
+});
+
+export const chromeRelayClickAtTool = tool({
+    description:
+        'Move the independent visual virtual cursor smoothly along a Bezier curve to viewport CSS coordinates (x, y) in a Chrome tab and click (optionally typing text and pressing Enter). Use after ChromeRelayScreenshot for fast visual interaction without DOM scraping.',
+    inputSchema: zodSchema(chromeRelayClickAtInput),
+    outputSchema: zodSchema(chromeRelayClickAtOutput),
+    execute: async ({ tabId, x, y, text, pressEnter, double, label }) => {
+        return chromeRelayManager.clickAt(tabId, x, y, { text, pressEnter, double, label });
     },
 });
 

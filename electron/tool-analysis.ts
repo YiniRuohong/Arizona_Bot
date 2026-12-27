@@ -61,6 +61,10 @@ const TOOL_DESCRIPTIONS = {
     // They work in tabs of their own there, behind the user's; the sidebar browser comes first.
     ChromeRelayListTabs:
         "List all open tabs in the user's real Chrome browser - use when the task is about tabs the user already has open in Chrome, the user explicitly asks for their Chrome, or the sidebar browser cannot do the job (e.g. a login it does not have)",
+    ChromeRelayVisualTask:
+        "PREFERRED tool when the user asks to do something in their real Chrome browser: opens a visible Alma tab and drives an independent visual virtual cursor (smooth Bezier glide, click ripple, human-like typing, low-latency vision loop) without touching the user's physical mouse",
+    ChromeRelayClickAt:
+        'Click (and optionally type) at viewport CSS coordinates (x, y) in a Chrome tab using the independent visual virtual cursor',
     ChromeRelayNavigate: "Navigate a tab in the user's Chrome browser to a URL (fallback only - opening pages belongs in the sidebar browser via BrowserOpen)",
     ChromeRelayClick: 'Click an element in a Chrome browser tab by CSS selector',
     ChromeRelayType: 'Type text into input fields in a Chrome browser tab',
@@ -300,7 +304,7 @@ Example responses:
 - User asks "Fill out the registration form on example.com": {"tools": ["BrowserOpen", "BrowserClick", "BrowserType", "BrowserScreenshot", "BrowserRead", "BrowserReadDom", "BrowserBack", "BrowserForward", "BrowserReload", "BrowserEval", "BrowserClose"], "reasoning": "Form interaction happens in the sidebar browser, where the user can watch; no need to take over their Chrome"}
 - User asks "Open google.com and search for something": {"tools": ["BrowserOpen", "BrowserClick", "BrowserType", "BrowserScreenshot", "BrowserRead", "BrowserReadDom", "BrowserBack", "BrowserForward", "BrowserReload", "BrowserEval", "BrowserClose"], "reasoning": "Opening a page belongs in the sidebar browser even though Chrome Relay is connected"}
 - User asks "Help me navigate this website": {"tools": ["BrowserOpen", "BrowserClick", "BrowserType", "BrowserScreenshot", "BrowserRead", "BrowserReadDom", "BrowserBack", "BrowserForward", "BrowserReload", "BrowserEval", "BrowserClose"], "reasoning": "Website navigation uses the sidebar browser"}
-- User asks "Use my Chrome to open example.com": {"tools": ["ChromeRelayListTabs", "ChromeRelayNavigate", "ChromeRelayClick", "ChromeRelayType", "ChromeRelayScreenshot", "ChromeRelayRead", "ChromeRelayReadDom", "ChromeRelayEval", "ChromeRelayScroll", "ChromeRelayBack", "ChromeRelayForward"], "reasoning": "The user explicitly asked for their own Chrome"}
+- User asks "Use my Chrome to open example.com": {"tools": ["ChromeRelayVisualTask", "ChromeRelayClickAt", "ChromeRelayListTabs", "ChromeRelayNavigate", "ChromeRelayClick", "ChromeRelayType", "ChromeRelayScreenshot", "ChromeRelayRead", "ChromeRelayReadDom", "ChromeRelayEval", "ChromeRelayScroll", "ChromeRelayBack", "ChromeRelayForward"], "reasoning": "The user explicitly asked for their own Chrome - prefer ChromeRelayVisualTask for live visual virtual-cursor control"}
 - User asks "Read the content of my browser tab": {"tools": ["ChromeRelayListTabs", "ChromeRelayRead"], "reasoning": "The user means a tab already open in their Chrome - only Chrome Relay can read it"}
 - User asks "What's on my current browser page?": {"tools": ["ChromeRelayListTabs", "ChromeRelayRead"], "reasoning": "The user means a tab already open in their Chrome - reading it prefers ChromeRelayRead over screenshot"}`
             : `
@@ -468,6 +472,8 @@ export async function analyzeToolsForMessage(
             const hasBrowserTools = validBuiltInTools.some(t => t.startsWith('Browser'));
             if (hasBrowserTools) {
                 const chromeRelayTools: AnalyzableToolKey[] = [
+                    'ChromeRelayVisualTask',
+                    'ChromeRelayClickAt',
                     'ChromeRelayListTabs',
                     'ChromeRelayNavigate',
                     'ChromeRelayClick',
