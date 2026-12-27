@@ -226,3 +226,170 @@ describe('alma proactive follow-up ledger CLI', () => {
         expect(JSON.parse(afterCorrupt.stdout)).toEqual([]);
     });
 });
+
+describe('alma proactive mail-watch CLI', () => {
+    it('enables, updates in place, reports status/digest, and disables managed Chrome webmail patrol', async () => {
+        const dataDir = await makeTempDataDir();
+
+        // Enable with defaults
+        const enable1 = await runProactive(['mail-watch', 'enable', '--json'], {
+            dataDir,
+            answer: r => {
+                if (r.method === 'POST' && r.path === '/api/cron/jobs') {
+                    return { body: { id: 'cron-mw-1', name: r.body.name } };
+                }
+                return undefined;
+            },
+        });
+        expect(enable1.code).toBe(0);
+        const cfg1 = JSON.parse(enable1.stdout);
+        expect(cfg1).toMatchObject({
+            enabled: true,
+            url: 'https://mail.google.com',
+            scheduleType: 'every',
+            schedule: '1h',
+            maxItems: 15,
+            cronJobId: 'cron-mw-1',
+        });
+        expect(enable1.asked).toHaveLength(1);
+        expect(enable1.asked[0].method).toBe('POST');
+        expect(enable1.asked[0].path).toBe('/api/cron/jobs');
+        expect(enable1.asked[0].body).toMatchObject({
+            name: 'Webmail patrol',
+            scheduleType: 'every',
+            schedule: '1h',
+            executionMode: 'isolated',
+            payload: { viaAgent: true },
+        });
+        const prompt1 = String((enable1.asked[0].body.payload as Record<string, unknown>).agentTurn);
+        expect(prompt1).toContain('alma browser task');
+        expect(prompt1).toContain('alma proactive mail-watch seen');
+        expect(prompt1).toContain('https://mail.google.com');
+
+        // Re-enable with custom URL and interval updates existing cron job (PUT, no duplicate POST)
+        const enable2 = await runProactive(
+            ['mail-watch', 'enable', '--url', 'https://outlook.live.com', '--every', '2h', '--max-items', '20', '--json'],
+            {
+                dataDir,
+                answer: r => {
+                    if (r.method === 'PUT' && r.path === '/api/cron/jobs/cron-mw-1') {
+                        return { body: { id: 'cron-mw-1', name: 'Webmail patrol' } };
+                    }
+                    return undefined;
+                },
+            }
+        );
+        expect(enable2.code).toBe(0);
+        const cfg2 = JSON.parse(enable2.stdout);
+        expect(cfg2).toMatchObject({
+            enabled: true,
+            url: 'https://outlook.live.com',
+            scheduleType: 'every',
+            schedule: '2h',
+            maxItems: 20,
+            cronJobId: 'cron-mw-1',
+        });
+        expect(enable2.asked.some(r => r.method === 'PUT' && r.path === '/api/cron/jobs/cron-mw-1')).toBe(true);
+        expect(enable2.asked.some(r => r.method === 'POST' && r.path === '/api/cron/jobs')).toBe(false);
+
+        // Status & digest reflect enabled mail-watch
+        const status = await runProactive(['mail-watch', 'status', '--json'], { dataDir });
+        expect(status.code).toBe(0);
+        expect(JSON.parse(status.stdout).url).toBe('https://outlook.live.com');
+
+        const digest = await runProactive(['digest', '--json'], { dataDir });
+        expect(digest.code).toBe(0);
+        expect(JSON.parse(digest.stdout).mailWatch.enabled).toBe(true);
+
+        // Disable toggles cron job off and persists enabled=false
+        const disable = await runProactive(['mail-watch', 'disable', '--json'], {
+            dataDir,
+            answer: r => {
+                if (r.method === 'POST' && r.path === '/api/cron/jobs/cron-mw-1/toggle') {
+                    return { body: { ok: true } };
+                }
+                return undefined;
+            },
+        });
+        expect(disable.code).toBe(0);
+        expect(JSON.parse(disable.stdout).enabled).toBe(false);
+        expect(disable.asked.some(r => r.method === 'POST' && r.path === '/api/cron/jobs/cron-mw-1/toggle' && r.body.enabled === false)).toBe(true);
+    });
+
+    it('tracks seen webmail fingerprints without duplicates and prunes expired/overflow entries', async () => {
+        const dataDir = await makeTempDataDir();
+
+        const check1 = await runProactive(['mail-watch', 'seen', 'check', 'gmail:thread-1'], { dataDir });
+        expect(check1.code).toBe(0);
+        expect(check1.stdout.trim()).toBe('new');
+
+        const mark1 = await runProactive(
+            [
+                'mail-watch',
+                'seen',
+                'mark',
+                'gmail:thread-1',
+                '--action',
+                'notified',
+                '--from',
+                'Alice <alice@example.com>',
+                '--subject',
+                'Q1 budget',
+                '--summary',
+                'Needs review by Friday',
+                '--json',
+            ],
+            { dataDir }
+        );
+        expect(mark1.code).toBe(0);
+        const entry1 = JSON.parse(mark1.stdout);
+        expect(entry1.fingerprint).toBe('gmail:thread-1');
+        expect(entry1.action).toBe('notified');
+
+        const check2 = await runProactive(['mail-watch', 'seen', 'check', 'gmail:thread-1'], { dataDir });
+        expect(check2.code).toBe(0);
+        expect(check2.stdout.trim()).toBe('seen');
+
+        // Re-marking updates in place without duplicating
+        const mark2 = await runProactive(
+            ['mail-watch', 'seen', 'mark', 'gmail:thread-1', '--action', 'followup', '--json'],
+            { dataDir }
+        );
+        expect(mark2.code).toBe(0);
+        const list = await runProactive(['mail-watch', 'seen', 'list', '--json'], { dataDir });
+        expect(list.code).toBe(0);
+        const rows = JSON.parse(list.stdout);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].action).toBe('followup');
+        expect(rows[0].from).toBe('Alice <alice@example.com>');
+
+        // Seed 505 entries + 1 expired (> 30 days old) and verify mark prunes to <= 500 & drops expired
+        const entries: Record<string, unknown> = {
+            'old:expired': {
+                fingerprint: 'old:expired',
+                action: 'ignored',
+                firstSeenAt: '2020-01-01T00:00:00Z',
+                lastSeenAt: '2020-01-01T00:00:00Z',
+            },
+        };
+        const baseMs = Date.now() - 10_000_000;
+        for (let i = 0; i < 505; i++) {
+            const ts = new Date(baseMs + i * 1000).toISOString();
+            entries[`fp:${i}`] = {
+                fingerprint: `fp:${i}`,
+                action: 'ignored',
+                firstSeenAt: ts,
+                lastSeenAt: ts,
+            };
+        }
+        await writeFile(path.join(dataDir, 'proactive', 'mail-seen.json'), JSON.stringify({ version: 1, entries }), 'utf8');
+
+        const markAfterSeed = await runProactive(['mail-watch', 'seen', 'mark', 'fp:newest', '--action', 'notified', '--json'], { dataDir });
+        expect(markAfterSeed.code).toBe(0);
+        const listAfterPrune = await runProactive(['mail-watch', 'seen', 'list', '--limit', '600', '--json'], { dataDir });
+        const pruned = JSON.parse(listAfterPrune.stdout);
+        expect(pruned.length).toBeLessThanOrEqual(500);
+        expect(pruned.some((e: { fingerprint: string }) => e.fingerprint === 'old:expired')).toBe(false);
+        expect(pruned.some((e: { fingerprint: string }) => e.fingerprint === 'fp:newest')).toBe(true);
+    });
+});
