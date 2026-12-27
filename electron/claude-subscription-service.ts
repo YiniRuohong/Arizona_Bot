@@ -569,6 +569,22 @@ class ClaudeSubscriptionService {
     }
 
     /**
+     * Header-only Claude Code CLI fingerprint for non-Anthropic endpoints where
+     * Anthropic's `system` / `metadata` body shape would break the upstream API.
+     */
+    async buildCloakingHeaders(sessionKey: string, timeoutMs = 600_000): Promise<Record<string, string>> {
+        await this.refreshClaimedCliVersion();
+        const sessionId = this.getSessionId(sessionKey);
+        return {
+            'user-agent': this.getUserAgent(),
+            'X-Claude-Code-Session-Id': sessionId,
+            'x-app': 'cli',
+            'x-client-request-id': crypto.randomUUID(),
+            ...this.getStainlessHeaders(timeoutMs),
+        };
+    }
+
+    /**
      * Generate authorization URL for Claude Max (claude.ai)
      * Uses code=true mode which displays the code on Anthropic's page for user to copy
      * Exactly matches opencode-anthropic-auth implementation

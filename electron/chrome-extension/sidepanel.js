@@ -2,6 +2,7 @@
 
 const el = (id) => document.getElementById(id);
 
+const modeBadge = el("modeBadge");
 const statusPill = el("statusPill");
 const goalInput = el("goalInput");
 const urlInput = el("urlInput");
@@ -28,6 +29,7 @@ const useAlmaModelInput = el("useAlmaModelInput");
 const baseUrlInput = el("baseUrlInput");
 const modelInput = el("modelInput");
 const apiKeyInput = el("apiKeyInput");
+const visualCursorInput = el("visualCursorInput");
 const strictSilentInput = el("strictSilentInput");
 const saveCfgBtn = el("saveCfgBtn");
 const savedHint = el("savedHint");
@@ -100,6 +102,15 @@ function render(st) {
   }
 }
 
+function syncModeCopy(visual) {
+  if (modeBadge) {
+    modeBadge.textContent = visual
+      ? "视觉虚拟光标模式 · 低延迟拟人操作"
+      : "零打扰静默模式 · 后台 Alma 标签组";
+  }
+  runBtn.textContent = visual ? "启动视觉操控" : "后台静默运行";
+}
+
 async function init() {
   const res = await ask({ type: "muse.get" });
   if (res?.ok) {
@@ -110,15 +121,29 @@ async function init() {
       baseUrlInput.value = res.config.baseUrl || "";
       modelInput.value = res.config.model || "";
       apiKeyInput.value = res.config.apiKey || "";
-      strictSilentInput.checked = res.config.strictSilent !== false;
+      const visual = res.config.visualCursor !== false && res.config.strictSilent !== true;
+      visualCursorInput.checked = visual;
+      strictSilentInput.checked = !visual;
+      syncModeCopy(visual);
     }
   }
 }
 
+visualCursorInput.addEventListener("change", () => {
+  strictSilentInput.checked = !visualCursorInput.checked;
+  syncModeCopy(visualCursorInput.checked);
+});
+
+strictSilentInput.addEventListener("change", () => {
+  visualCursorInput.checked = !strictSilentInput.checked;
+  syncModeCopy(visualCursorInput.checked);
+});
+
 runBtn.addEventListener("click", async () => {
   const goal = goalInput.value.trim();
   if (!goal) return;
-  const res = await ask({ type: "muse.start", goal, url: urlInput.value.trim() });
+  const mode = visualCursorInput.checked ? "visual" : "silent";
+  const res = await ask({ type: "muse.start", goal, url: urlInput.value.trim(), mode });
   if (res?.ok) render(res.state);
   else {
     errorCard.hidden = false;
@@ -129,7 +154,8 @@ runBtn.addEventListener("click", async () => {
 cloneRunBtn.addEventListener("click", async () => {
   const goal = goalInput.value.trim();
   if (!goal) return;
-  const res = await ask({ type: "muse.start", goal, fromCurrentTab: true });
+  const mode = visualCursorInput.checked ? "visual" : "silent";
+  const res = await ask({ type: "muse.start", goal, fromCurrentTab: true, mode });
   if (res?.ok) render(res.state);
   else {
     errorCard.hidden = false;
@@ -165,10 +191,12 @@ saveCfgBtn.addEventListener("click", async () => {
       baseUrl: baseUrlInput.value.trim(),
       model: modelInput.value.trim(),
       apiKey: apiKeyInput.value.trim(),
+      visualCursor: visualCursorInput.checked,
       strictSilent: strictSilentInput.checked,
     },
   });
   if (res?.ok) {
+    syncModeCopy(visualCursorInput.checked);
     savedHint.textContent = "已保存";
     setTimeout(() => { savedHint.textContent = ""; }, 1800);
   }

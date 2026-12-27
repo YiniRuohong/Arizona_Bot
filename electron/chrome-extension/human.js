@@ -47,12 +47,35 @@ export function aim(x0, y0, x1, y1) {
 
 const ease = (s) => (s < 0.5 ? 2 * s * s : 1 - Math.pow(-2 * s + 2, 2) / 2);
 
+// planCurve computes a cubic Bezier arc from `from` to `to` so both CDP
+// mouseMoved steps and the isolated-world virtual cursor animate along the
+// exact same path. `opts.fast` compresses timing for low-latency visual runs.
+export function planCurve(from, to, opts = {}) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy);
+  const fast = Boolean(opts.fast);
+  const steps = fast
+    ? clamp(Math.round(dist / 45), dist < 3 ? 1 : 6, 16)
+    : clamp(Math.round(dist / rand(18, 30)), dist < 3 ? 1 : 4, 40);
+  const durationMs = fast
+    ? clamp(Math.round(90 + dist * 0.16), 90, 220)
+    : Math.max(20, Math.round(steps * 12));
+  // two control points off the line, on one side: an arm's arc
+  const side = Math.random() < 0.5 ? -1 : 1;
+  const bend = clamp(dist * rand(0.05, 0.2), 0, 120) * side;
+  const nx = dist ? -dy / dist : 0, ny = dist ? dx / dist : 0;
+  const c1 = { x: from.x + dx * 0.3 + nx * bend, y: from.y + dy * 0.3 + ny * bend };
+  const c2 = { x: from.x + dx * 0.7 + nx * bend * 0.6, y: from.y + dy * 0.7 + ny * bend * 0.6 };
+  return { from: { x: from.x, y: from.y }, c1, c2, to: { x: to.x, y: to.y }, steps, durationMs };
+}
+
 // move takes the mouse from where it was to (x, y) along a curve, quick in
 // the middle and slow at both ends, a few pixels off a straight line;
 // buttons is held down for a drag
 export async function move(t, x, y, opts = {}) {
   const buttons = opts.buttons || 0;
   const modifiers = opts.modifiers || 0;
+  const fast = Boolean(opts.fast);
   let from = t.mouse;
   if (!from) {
     // the first move in a tab comes in from somewhere off to one side
@@ -60,16 +83,14 @@ export async function move(t, x, y, opts = {}) {
     const vw = (m && (m.cssVisualViewport || m.layoutViewport)) || { clientWidth: 1000, clientHeight: 700 };
     from = { x: clamp(x + rand(-260, 260), 2, vw.clientWidth - 2), y: clamp(y + rand(120, 260) * (Math.random() < 0.5 ? -1 : 1), 2, vw.clientHeight - 2) };
   }
-  const dx = x - from.x, dy = y - from.y;
-  const dist = Math.hypot(dx, dy);
-  const steps = clamp(Math.round(dist / rand(18, 30)), dist < 3 ? 1 : 4, 40);
-  // two control points off the line, on one side: an arm's arc
-  const side = Math.random() < 0.5 ? -1 : 1;
-  const bend = clamp(dist * rand(0.05, 0.2), 0, 120) * side;
-  const nx = dist ? -dy / dist : 0, ny = dist ? dx / dist : 0;
-  const c1 = { x: from.x + dx * 0.3 + nx * bend, y: from.y + dy * 0.3 + ny * bend };
-  const c2 = { x: from.x + dx * 0.7 + nx * bend * 0.6, y: from.y + dy * 0.7 + ny * bend * 0.6 };
+  const curve = planCurve(from, { x, y }, { fast });
+  if (typeof opts.onGlide === "function") {
+    try { opts.onGlide({ ...curve, label: opts.label || "" }); } catch {}
+  }
+  const { c1, c2, steps, durationMs } = curve;
+  const stepWait = fast ? Math.max(4, durationMs / steps) : 0;
   for (let i = 1; i <= steps; i++) {
+    if (t.stoppedByUser) return;
     const s = ease(i / steps), r = 1 - s;
     let px = r * r * r * from.x + 3 * r * r * s * c1.x + 3 * r * s * s * c2.x + s * s * s * x;
     let py = r * r * r * from.y + 3 * r * r * s * c1.y + 3 * r * s * s * c2.y + s * s * s * y;
@@ -79,7 +100,7 @@ export async function move(t, x, y, opts = {}) {
       button: buttons ? "left" : "none", buttons, ...(buttons ? { force: 0.5 } : {}),
     });
     t.mouse = { x: px, y: py };
-    await sleep(rand(7, 17));
+    await sleep(fast ? stepWait : rand(7, 17));
   }
   t.mouse = { x, y };
 }
@@ -93,26 +114,33 @@ export async function click(t, x, y, opts = {}) {
   const button = BUTTONS[opts.button] || "left";
   const modifiers = opts.modifiers || 0;
   const count = opts.double ? 2 : 1;
-  await move(t, x, y, { modifiers });
-  await sleep(clamp(gauss(110, 40), 45, 260));
+  const fast = Boolean(opts.fast);
+  await move(t, x, y, { modifiers, fast, label: opts.label, onGlide: opts.onGlide });
+  if (t.stoppedByUser) return;
+  await sleep(fast ? rand(25, 55) : clamp(gauss(110, 40), 45, 260));
+  if (typeof opts.onClick === "function") {
+    try { opts.onClick({ x, y, double: count === 2, label: opts.label || "" }); } catch {}
+  }
   for (let i = 1; i <= count; i++) {
     await send(t.tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons: BUTTON_BIT[button], clickCount: i, modifiers, force: 0.5 });
-    await sleep(clamp(gauss(80, 22), 40, 150));
+    await sleep(fast ? rand(35, 65) : clamp(gauss(80, 22), 40, 150));
     await send(t.tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount: i, modifiers });
-    if (i < count) await sleep(rand(70, 130));
+    if (i < count) await sleep(fast ? rand(45, 85) : rand(70, 130));
   }
 }
 
 // drag presses at one point, moves to the other with the button held and
 // lets go there
-export async function drag(t, p, q) {
-  await move(t, p.x, p.y);
-  await sleep(rand(80, 160));
+export async function drag(t, p, q, opts = {}) {
+  const fast = Boolean(opts.fast);
+  await move(t, p.x, p.y, { fast, label: opts.label, onGlide: opts.onGlide });
+  if (t.stoppedByUser) return;
+  await sleep(fast ? rand(35, 65) : rand(80, 160));
   await send(t.tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "left", buttons: 1, clickCount: 1, force: 0.5 });
   try {
-    await sleep(rand(90, 180));
-    await move(t, q.x, q.y, { buttons: 1 });
-    await sleep(rand(80, 160));
+    await sleep(fast ? rand(35, 70) : rand(90, 180));
+    await move(t, q.x, q.y, { buttons: 1, fast, label: opts.label, onGlide: opts.onGlide });
+    await sleep(fast ? rand(30, 60) : rand(80, 160));
   } finally {
     await send(t.tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: q.x, y: q.y, button: "left", buttons: 0, clickCount: 1 });
   }
@@ -120,21 +148,25 @@ export async function drag(t, p, q) {
 
 // wheel scrolls by (dx, dy) at (x, y) a wheel notch at a time, the mouse
 // moved there first, a little off the spot, where a hand rests
-export async function wheel(t, x, y, dx, dy) {
+export async function wheel(t, x, y, dx, dy, opts = {}) {
+  const fast = Boolean(opts.fast);
   x += rand(-30, 30);
   y += rand(-30, 30);
-  if (!t.mouse || Math.hypot(t.mouse.x - x, t.mouse.y - y) > 40) await move(t, x, y);
+  if (!t.mouse || Math.hypot(t.mouse.x - x, t.mouse.y - y) > 40) {
+    await move(t, x, y, { fast, label: opts.label, onGlide: opts.onGlide });
+  }
   const total = Math.abs(dx) + Math.abs(dy);
-  const notch = 100;
-  let n = Math.max(1, Math.round(total / notch));
+  const notch = fast ? 140 : 100;
+  let n = Math.max(1, Math.min(fast ? 5 : 20, Math.round(total / notch)));
   let left = { x: dx, y: dy };
   for (let i = 0; i < n; i++) {
+    if (t.stoppedByUser) return;
     const last = i === n - 1;
     const sx = last ? left.x : Math.round(dx / n), sy = last ? left.y : Math.round(dy / n);
     left = { x: left.x - sx, y: left.y - sy };
     await send(t.tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: sx, deltaY: sy });
     // a flick turns a few notches quickly, then the finger comes back
-    await sleep(i % 4 === 3 ? rand(120, 260) : rand(28, 70));
+    await sleep(fast ? rand(20, 40) : (i % 4 === 3 ? rand(120, 260) : rand(28, 70)));
   }
 }
 
@@ -171,8 +203,11 @@ export const typingTime = (text) => [...String(text)].length * 165;
 // "" where there are no lines (a one-line field drops it).
 export async function type(t, text, opts = {}) {
   const chars = [...String(text)];
+  const fast = Boolean(opts.fast);
   const est = typingTime(text);
-  const scale = est > TYPE_LONGEST_MS ? TYPE_LONGEST_MS / est : 1;
+  const capMs = fast ? 600 : TYPE_LONGEST_MS;
+  const baseScale = fast ? 0.26 : 1;
+  const scale = est * baseScale > capMs ? capMs / est : baseScale;
   const progress = opts.progress || {};
   progress.of = chars.length;
   progress.done = 0;
@@ -186,7 +221,7 @@ export async function type(t, text, opts = {}) {
     if (ch === "\r") continue;
     if (ch === "\n") {
       if (held) { await shiftKey(t, false); held = false; }
-      if (newline) await opts.press(newline);
+      if (newline && typeof opts.press === "function") await opts.press(newline);
       await sleep(gap(ch, scale));
       continue;
     }
@@ -194,10 +229,15 @@ export async function type(t, text, opts = {}) {
       if (held) { await shiftKey(t, false); held = false; }
       // a word or two at a time: what an input method commits
       let run = ch;
-      const len = Math.round(rand(1, 4));
+      const len = Math.round(rand(1, fast ? 6 : 4));
       while (run.length < len && i + 1 < chars.length && IME.test(chars[i + 1])) run += chars[++i];
-      await compose(t, run, scale);
-      await sleep(gap(run.slice(-1), scale) * 1.5);
+      if (fast) {
+        await send(t.tabId, "Input.insertText", { text: run });
+        await sleep(rand(22, 50));
+      } else {
+        await compose(t, run, scale);
+        await sleep(gap(run.slice(-1), scale) * 1.5);
+      }
       continue;
     }
     const k = keyOf(ch);

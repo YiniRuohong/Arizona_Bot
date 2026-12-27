@@ -12,7 +12,7 @@
       <img src="icons/icon32.png" alt="">
       <div>
         <div class="title">Alma Muse</div>
-        <div class="subtitle" id="modeBadge">零打扰静默模式 · 后台 Alma 标签组</div>
+        <div class="subtitle" id="modeBadge">视觉虚拟光标模式 · 低延迟拟人操作</div>
       </div>
     </div>
     <span class="pill idle" id="statusPill">就绪</span>
@@ -25,8 +25,8 @@
       <label class="label" for="urlInput">起始链接（可选）</label>
       <input id="urlInput" type="url" placeholder="https://..." autocomplete="off" spellcheck="false">
       <div class="row actions">
-        <button id="runBtn" class="btn primary">后台静默运行</button>
-        <button id="cloneRunBtn" class="btn" title="克隆你当前正在看的页面到后台 Alma 组静默接力，不打扰当前页">接力当前页</button>
+        <button id="runBtn" class="btn primary">启动视觉操控</button>
+        <button id="cloneRunBtn" class="btn" title="克隆你当前正在看的页面到后台 Alma 组接力，不打扰当前页">接力当前页</button>
         <button id="pauseBtn" class="btn" hidden>接管暂停</button>
         <button id="stopBtn" class="btn danger" hidden>停止</button>
       </div>
@@ -71,7 +71,15 @@
     </section>
 
     <details class="card settings">
-      <summary>模型与静默模式设置</summary>
+      <summary>模型与操控模式设置</summary>
+      <label class="check-row">
+        <input id="visualCursorInput" type="checkbox" checked>
+        <span>视觉虚拟光标模式（推荐：直看画面、独立虚拟光标拟人点击、低延迟）</span>
+      </label>
+      <label class="check-row">
+        <input id="strictSilentInput" type="checkbox">
+        <span>严格静默 DOM 模式（全程不使用 chrome.debugger，零黄色横幅）</span>
+      </label>
       <label class="check-row">
         <input id="useAlmaModelInput" type="checkbox" checked>
         <span>优先复用 Alma 已配置模型（零配置开箱即用）</span>
@@ -82,10 +90,6 @@
       <input id="modelInput" type="text" placeholder="auto/deepseek-v4.1-flash" autocomplete="off" spellcheck="false">
       <label class="label" for="apiKeyInput">API Key / Caller Key</label>
       <input id="apiKeyInput" type="password" placeholder="留空或填写本地网关密钥" autocomplete="off">
-      <label class="check-row">
-        <input id="strictSilentInput" type="checkbox" checked>
-        <span>严格静默模式（全程不使用 chrome.debugger，零黄色横幅）</span>
-      </label>
       <div class="row">
         <button id="saveCfgBtn" class="btn">保存设置</button>
         <span class="saved-hint" id="savedHint"></span>

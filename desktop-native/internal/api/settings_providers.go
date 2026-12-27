@@ -27,6 +27,7 @@ type ProvConfig struct {
 	IsResponseAPI          bool              `json:"isResponseAPI,omitempty"`
 	UseMaxCompletionTokens bool              `json:"useMaxCompletionTokens,omitempty"`
 	CustomHeaders          string            `json:"customHeaders,omitempty"`
+	ClientFingerprint      string            `json:"clientFingerprint,omitempty"`
 	ImageGenerationMode    string            `json:"imageGenerationMode,omitempty"`
 	APIFormat              string            `json:"apiFormat,omitempty"`
 	Icon                   string            `json:"icon,omitempty"`

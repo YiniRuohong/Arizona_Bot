@@ -31,6 +31,7 @@ func init() {
 		"network.toolModelTimeout":    float64(0),
 		"network.requestLog":          false,
 		"network.preferIpv4":          false,
+		"network.clientFingerprint":   "none",
 		"network.browserProxy.custom": false,
 		"network.browserProxy.type":   "direct",
 		"network.browserProxy.host":   "",
@@ -99,6 +100,26 @@ func (a *App) settingsNetwork(c *ui.Context, p *theme.Palette) {
 			sH3(c, p, T("settings.network.preferIpv4", "Prefer IPv4"), 0)
 			s.netSCheckRow(c, p, "network.preferIpv4", T("settings.network.preferIpv4", "Prefer IPv4"),
 				T("settings.network.preferIpv4Desc", ""), ui.Center)
+		})
+
+		// Client Fingerprint (Codex / Claude Code / None)
+		a2Card("settings-network-fingerprint", c.Key("fingerprint"), p, func() {
+			sH3(c, p, T("settings.network.clientFingerprint", "Client Fingerprint"), 0)
+			sStack(c, sgStackY, func() {
+				cur := s.str("network.clientFingerprint")
+				if cur != "codex" && cur != "claude-code" {
+					cur = "none"
+				}
+				opts := []selOpt{
+					{"none", T("settings.network.clientFingerprintNone", "None")},
+					{"codex", T("settings.network.clientFingerprintCodex", "Codex")},
+					{"claude-code", T("settings.network.clientFingerprintClaudeCode", "Claude Code")},
+				}
+				if v, ok := netSNativeSelect(c, p, "network-client-fingerprint", cur, opts); ok {
+					s.set("network.clientFingerprint", v)
+				}
+				sDesc(c, p, T("settings.network.clientFingerprintDesc", "Attach Codex CLI or Claude Code CLI request signatures to outgoing API requests to pass upstream client validation."), 0)
+			})
 		})
 
 		// Network Parameters

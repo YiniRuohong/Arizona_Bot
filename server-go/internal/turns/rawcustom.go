@@ -29,7 +29,7 @@ var errRawAvailableModels = errors.New("availableModels.find is not a function")
 // into each JSON body, useMaxCompletionTokens' body rewrite (headers left as
 // they are), wrapFetchWithCacheControlFallback around that and
 // wrapFetchWithStreamUsageFallback outermost.
-func rawCustomModel(db *sql.DB, providerID, modelID, name, apiKey, base, providerHeaders string, useMaxCompletion bool, fetch providerutils.FetchFunc) (provider.LanguageModel, error) {
+func rawCustomModel(db *sql.DB, providerID, modelID, name, apiKey, base, providerHeaders string, useMaxCompletion bool, fp string, isAnthropic bool, claudeSub ClaudeSubAuth, fetch providerutils.FetchFunc) (provider.LanguageModel, error) {
 	var avail sql.NullString
 	_ = db.QueryRow(`select "available_models" from "providers" where "id"=?`, providerID).Scan(&avail)
 	entry, err := rawModelEntry(modelID, avail.String)
@@ -56,6 +56,12 @@ func rawCustomModel(db *sql.DB, providerID, modelID, name, apiKey, base, provide
 			return next(req)
 		}
 	}
+	f = wrapClientFingerprintFetch(f, clientFingerprintOpts{
+		Fingerprint:      fp,
+		IsAnthropic:      isAnthropic,
+		ProtectedHeaders: headers,
+		ClaudeSub:        claudeSub,
+	})
 	f = withModelExtraBody(entry, f)
 	if useMaxCompletion {
 		f = rawBodyRewrite(f, func(o *jsonx.Object) *jsonx.Object {

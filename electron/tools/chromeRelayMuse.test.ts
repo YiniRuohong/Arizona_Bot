@@ -31,6 +31,10 @@ describe('Alma Muse Chrome Extension (MV3 & silent engine)', () => {
         const g = globalThis as Record<string, unknown>;
         const prevChrome = g.chrome;
         g.chrome = {
+            windows: {
+                getLastFocused: async () => ({ id: 1 }),
+                update: async () => ({}),
+            },
             tabs: { onRemoved: { addListener: () => {} } },
             debugger: { onEvent: { addListener: () => {} }, onDetach: { addListener: () => {} } },
             storage: {
@@ -163,7 +167,7 @@ describe('Alma Muse Chrome Extension (MV3 & silent engine)', () => {
 
         try {
             const muse = await import(`${pathToFileURL(path.join(EXT_DIR, 'muse.js')).href}?t=${Date.now()}`);
-            await muse.startMuseTask({ goal: 'Sign in at https://example.org/ and confirm welcome text', fromCurrentTab: true });
+            await muse.startMuseTask({ goal: 'Sign in at https://example.org/ and confirm welcome text', fromCurrentTab: true, strictSilent: true });
 
             // Wait for HANDOFF pause
             for (let i = 0; i < 30; i++) {
@@ -192,6 +196,154 @@ describe('Alma Muse Chrome Extension (MV3 & silent engine)', () => {
             expect(notificationsSent).toBeGreaterThanOrEqual(2);
             // Zero chrome.debugger attachment => zero yellow infobar!
             expect(debuggerAttachCalls).toBe(0);
+        } finally {
+            g.chrome = prevChrome;
+            g.fetch = prevFetch;
+        }
+    });
+
+    it('runs a full visual cursor task with persistent CDP, 1:1 screenshot, batched ops, and cleanup', async () => {
+        const g = globalThis as any;
+        const prevChrome = g.chrome;
+        const prevFetch = g.fetch;
+
+        const localStore: Record<string, any> = { relayPort: 23001 };
+        const sessionStore: Record<string, any> = {};
+        let attachCalls = 0;
+        let detachCalls = 0;
+        const cdpMethods: string[] = [];
+        let captureClip: any = null;
+        let cursorCmds: string[] = [];
+        let turn = 0;
+
+        g.fetch = async (url: string) => {
+            if (String(url).includes('/api/cloud-browser/muse-plan')) {
+                turn++;
+                if (turn === 1) {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            text: JSON.stringify({
+                                ops: [
+                                    { op: 'click_at', x: 420, y: 180, label: '点搜索框' },
+                                    { op: 'type', text: 'Alma' },
+                                    { op: 'press', key: 'Enter' },
+                                ],
+                            }),
+                        }),
+                    };
+                }
+                return {
+                    ok: true,
+                    json: async () => ({
+                        text: JSON.stringify({
+                            op: 'done',
+                            answer: 'Found Alma search results',
+                            evidence: 'Alma results ready',
+                        }),
+                    }),
+                };
+            }
+            return { ok: false, status: 404, text: async () => '' };
+        };
+
+        g.chrome = {
+            windows: {
+                getLastFocused: async () => ({ id: 1 }),
+                update: async () => ({}),
+            },
+            tabs: {
+                query: async () => [{ id: 10, url: 'https://example.org/', title: 'Search', windowId: 1, active: true }],
+                create: async (opts: any) => ({ id: 88, url: opts.url, title: 'Search', windowId: 1, active: false, status: 'complete' }),
+                get: async (id: number) => ({ id, url: 'https://example.org/', title: 'Search', windowId: 1, groupId: 7, status: 'complete' }),
+                update: async (id: number, p: any) => ({ id, ...p }),
+                group: async () => 7,
+                onRemoved: { addListener: () => {} },
+            },
+            tabGroups: {
+                query: async () => [],
+                update: async () => ({}),
+            },
+            scripting: {
+                executeScript: async (opts: any) => {
+                    if (Array.isArray(opts?.args) && typeof opts.args[0] === 'string') {
+                        cursorCmds.push(opts.args[0]);
+                        return [{ frameId: 0, result: null }];
+                    }
+                    if (Array.isArray(opts?.args) && typeof opts.args[0] === 'number') {
+                        // probePoint
+                        return [{ frameId: 0, result: { hit: { interactive: true, secret: false, name: 'Search', role: 'textbox', x: 420, y: 180 }, neighbors: [] } }];
+                    }
+                    // readVisibleTextForVerify
+                    return [{ frameId: 0, result: { url: 'https://example.org/', title: 'Search', text: 'Alma results ready' } }];
+                },
+            },
+            notifications: {
+                create: () => {},
+                onClicked: { addListener: () => {} },
+            },
+            action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
+            debugger: {
+                attach: async () => { attachCalls++; },
+                detach: async () => { detachCalls++; },
+                sendCommand: async (_target: any, method: string, params: any) => {
+                    cdpMethods.push(method);
+                    if (method === 'Page.getLayoutMetrics') {
+                        return { cssVisualViewport: { clientWidth: 1280, clientHeight: 800 } };
+                    }
+                    if (method === 'Page.captureScreenshot') {
+                        captureClip = params?.clip || null;
+                        return { data: 'ZmFrZWpwZWc=' };
+                    }
+                    return {};
+                },
+                onEvent: { addListener: () => {}, removeListener: () => {} },
+                onDetach: { addListener: () => {}, removeListener: () => {} },
+            },
+            storage: {
+                local: {
+                    get: async (k: string) => ({ [k]: localStore[k] }),
+                    set: async (o: Record<string, any>) => Object.assign(localStore, o),
+                },
+                session: {
+                    get: async (k: string | string[]) => {
+                        if (Array.isArray(k)) return Object.fromEntries(k.map(x => [x, sessionStore[x]]));
+                        return { [k]: sessionStore[k] };
+                    },
+                    set: async (o: Record<string, any>) => Object.assign(sessionStore, o),
+                },
+            },
+            runtime: {
+                getURL: (p: string) => `chrome-extension://test/${p}`,
+                sendMessage: async () => ({}),
+            },
+        };
+
+        try {
+            const muse = await import(`${pathToFileURL(path.join(EXT_DIR, 'muse.js')).href}?t=${Date.now() + 1}`);
+            await muse.startMuseTask({ goal: 'Search Alma on https://example.org/', fromCurrentTab: true });
+
+            for (let i = 0; i < 60; i++) {
+                const st = await muse.getMuseState();
+                if (st.phase === 'done' || st.phase === 'error') break;
+                await new Promise(r => setTimeout(r, 25));
+            }
+            const done = await muse.getMuseState();
+            expect(done.phase).toBe('done');
+            expect(done.mode).toBe('visual');
+            expect(done.evidence).toBe('Alma results ready');
+            // Persistent CDP: attached once for the whole task and detached once on cleanup.
+            expect(attachCalls).toBe(1);
+            expect(detachCalls).toBe(1);
+            // 1:1 CSS viewport screenshot clip
+            expect(captureClip).toEqual({ x: 0, y: 0, width: 1280, height: 800, scale: 1 });
+            // Virtual cursor glided, clicked, and was hidden on cleanup
+            expect(cursorCmds).toContain('glide');
+            expect(cursorCmds).toContain('click');
+            expect(cursorCmds[cursorCmds.length - 1]).toBe('hide');
+            // Trusted CDP mouse + key events dispatched
+            expect(cdpMethods).toContain('Input.dispatchMouseEvent');
+            expect(cdpMethods).toContain('Input.dispatchKeyEvent');
         } finally {
             g.chrome = prevChrome;
             g.fetch = prevFetch;

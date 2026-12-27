@@ -2198,6 +2198,10 @@ export class DatabaseService {
         try {
             this.sqlite.exec('ALTER TABLE providers ADD COLUMN acp_env TEXT');
         } catch {}
+        // Migration: per-provider client fingerprint override (none | codex | claude-code)
+        try {
+            this.sqlite.exec('ALTER TABLE providers ADD COLUMN client_fingerprint TEXT');
+        } catch {}
         // Migration: Add install_url column to plugins table for update checks
         try {
             this.sqlite.exec('ALTER TABLE plugins ADD COLUMN install_url TEXT');

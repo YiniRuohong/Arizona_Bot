@@ -1,8 +1,10 @@
 package app
 
 import (
+	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,11 +13,17 @@ import (
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
-// epic_indicator.go renders the GPU-animated `/epic` progress panel stacked
+// epic_indicator.go renders the GPU-animated `/epic` progress dashboard stacked
 // above the chat composer in cvIndAbove (works on both native desktop and
-// WASM Web UI). All animations respect cvIndPulseStill for deterministic E2E,
+// WASM Web UI). All continuous GPU animations run paint-only at d1LoopFPS
+// (postmortem/429), respect cvIndPulseStill & ReduceMotion for deterministic E2E,
 // and expanded milestone drawers are bounded by cvIndListMax inside ui.Scroll
 // (postmortem/484).
+
+type (
+	epicBarFracKey struct{}
+	epicRailKey    int
+)
 
 var epicPhaseNames = [4]string{"freeze", "build", "verify", "converge"}
 
@@ -91,7 +99,7 @@ func epicProgressFraction(ep *api.CVIndEpic) float32 {
 		}
 	}
 	frac := float32(ep.Progress.Done+ep.Progress.Skipped) / float32(ep.Progress.Total)
-	// Give slight partial credit for active/verifying tasks so the bar visibly moves
+	// Give partial credit for active/verifying tasks so the bar visibly moves
 	inFlight := float32(ep.Progress.InProgress)*0.25 + float32(ep.Progress.Verifying)*0.65
 	frac += inFlight / float32(ep.Progress.Total)
 	if frac > 0.98 && ep.Progress.Done+ep.Progress.Skipped < ep.Progress.Total {
@@ -117,6 +125,18 @@ func epicAccentColor(p *theme.Palette, ep *api.CVIndEpic) ui.Color {
 		return cvIndAmber(p)
 	}
 	return p.Primary
+}
+
+func epicAnimAllowed(c *ui.Context) bool {
+	return !cvIndPulseStill && d1Active(c) && !c.Preferences().ReduceMotion
+}
+
+func epicPhaseSweep(now time.Time, period time.Duration) float32 {
+	if period <= 0 {
+		return 0
+	}
+	n := p3ClockSince(now)
+	return float32(n%int64(period)) / float32(period)
 }
 
 func (a *App) cvEpicTogglePause(id string, t *cvIndT, pause bool) {
@@ -178,27 +198,149 @@ func (a *App) cvEpicAmendOne(id string, t *cvIndT, op map[string]any, reason str
 	}()
 }
 
+// cvEpicCard is the signature elevated container for Epic Mode: accent-tinted
+// border, subtle elevation, and an animated GPU energy ribbon along the top edge.
+func cvEpicCard(c *ui.Context, p *theme.Palette, accent ui.Color, active, completed bool) ui.Element {
+	borderCol := p.Border.Alpha(0.6)
+	if completed {
+		borderCol = msgGreen(p).Alpha(0.45)
+	} else if active {
+		borderCol = accent.Alpha(0.42)
+	}
+	card := ui.Column(c.Key("cvind-epic")).Shrink(0).Margin(0, 0, 6.5, 0).Radius(12).
+		Border(1, borderCol).Background(p.Background.Alpha(0.92)).Clip()
+	if active || completed {
+		glowA := float32(0.10)
+		if p.Dark {
+			glowA = 0.18
+		}
+		card.Shadow(0, 4, 18, -4, accent.Alpha(glowA))
+	}
+	return card
+}
+
+// cvEpicTopBeam draws a 2px GPU-animated energy ribbon along the top edge of the card.
+func cvEpicTopBeam(c *ui.Context, accent ui.Color, active, completed bool) {
+	anim := active && epicAnimAllowed(c)
+	ui.Box(c.Key("epic-top-beam")).Height(2).Shrink(0).Draw(func(pt *ui.Painter, box ui.Rect) {
+		if box.W <= 0 || box.H <= 0 {
+			return
+		}
+		if completed {
+			pt.FillGradient(box, ui.LinearGradient{
+				Angle: 90,
+				Stops: []ui.GradientStop{
+					{Color: accent.Alpha(0.25), At: 0},
+					{Color: accent.Alpha(0.90), At: 0.5},
+					{Color: accent.Alpha(0.25), At: 1},
+				},
+			}, 0)
+			return
+		}
+		if !anim {
+			baseA := float32(0.22)
+			if active {
+				baseA = 0.48
+			}
+			pt.Fill(box, accent.Alpha(baseA), 0)
+			return
+		}
+		pt.AnimationFrameRate(d1LoopFPS)
+		t := epicPhaseSweep(pt.Now(), 2400*time.Millisecond)
+		center := -0.25 + 1.5*t
+		clamp := func(v float32) float32 {
+			if v < 0 {
+				return 0
+			}
+			if v > 1 {
+				return 1
+			}
+			return v
+		}
+		pt.FillGradient(box, ui.LinearGradient{
+			Angle: 90,
+			Stops: []ui.GradientStop{
+				{Color: accent.Alpha(0.14), At: 0},
+				{Color: accent.Alpha(0.22), At: clamp(center - 0.22)},
+				{Color: accent.Alpha(0.95), At: clamp(center)},
+				{Color: accent.Alpha(0.22), At: clamp(center + 0.22)},
+				{Color: accent.Alpha(0.14), At: 1},
+			},
+		}, 0)
+	})
+}
+
+// cvEpicEmblem draws a GPU-animated orbital ring + breathing core when active.
+func cvEpicEmblem(c *ui.Context, p *theme.Palette, accent ui.Color, active, completed bool) {
+	anim := active && epicAnimAllowed(c)
+	ui.Box(c.Key("epic-emblem")).Size(15, 15).Shrink(0).Draw(func(pt *ui.Painter, box ui.Rect) {
+		cx, cy := box.X+box.W/2, box.Y+box.H/2
+		if completed {
+			pt.FillCircle(cx, cy, 6.5, accent.Alpha(0.20))
+			pt.FillCircle(cx, cy, 3.5, accent)
+			return
+		}
+		if !active {
+			pt.FillCircle(cx, cy, 5.5, accent.Alpha(0.16))
+			pt.FillCircle(cx, cy, 2.8, accent)
+			return
+		}
+		if !anim {
+			pt.FillCircle(cx, cy, 6.2, accent.Alpha(0.22))
+			pt.FillCircle(cx, cy, 3.0, accent)
+			return
+		}
+		pt.AnimationFrameRate(d1LoopFPS)
+		now := pt.Now()
+		spin := epicPhaseSweep(now, 1400*time.Millisecond) * 360
+		pulse := float32(0.5 + 0.5*math.Sin(float64(epicPhaseSweep(now, 1800*time.Millisecond))*2*math.Pi))
+
+		// Soft outer aura
+		pt.FillCircle(cx, cy, 4.8+2.2*pulse, accent.Alpha(0.10+0.12*(1-pulse)))
+		// Rotating conic orbital arc
+		ring := ui.Rect{X: cx - 6.5, Y: cy - 6.5, W: 13, H: 13}
+		pt.StrokeConicGradient(ring, ui.ConicGradient{
+			Angle: spin,
+			Stops: []ui.GradientStop{
+				{Color: accent.Alpha(0.05), At: 0},
+				{Color: accent.Alpha(0.20), At: 0.45},
+				{Color: accent.Alpha(0.95), At: 0.92},
+				{Color: ui.Hex("#ffffff").Alpha(0.85), At: 1},
+			},
+		}, 6.5, 1.8)
+		// Bright core dot
+		pt.FillCircle(cx, cy, 2.4+0.6*pulse, accent)
+		_ = p
+	})
+}
+
 func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvIndT, generating bool) {
 	ep := t.epic
 	if ep == nil || !ep.Exists {
 		return
 	}
 	done, total := ep.Progress.Done, ep.Progress.Total
-	all := ep.Phase == "completed" || (total > 0 && done == total && ep.Progress.Escalated == 0)
+	completed := ep.Phase == "completed"
+	all := completed || (total > 0 && done == total && ep.Progress.Escalated == 0)
 	if !t.epicSeen || t.epicAll != all {
 		t.epicSeen, t.epicAll, t.epicOpen = true, all, !all
 	}
 	open := t.epicOpen
 	accent := epicAccentColor(p, ep)
-	active := !ep.Paused && ep.Phase != "completed" && (generating || ep.Progress.ActiveWorkers > 0)
+	active := !ep.Paused && !completed && (generating || ep.Progress.ActiveWorkers > 0 || ep.Progress.InProgress > 0 || ep.Progress.Verifying > 0)
 	activeID := epicActiveTaskID(ep)
+	targetFrac := epicProgressFraction(ep)
+	pctInt := int(math.Round(float64(targetFrac * 100)))
 
-	cvIndCard(c, p, "cvind-epic").Children(func() {
+	cvEpicCard(c, p, accent, active, completed).Children(func() {
+		// ── 0. GPU Animated Top Energy Ribbon ───────────────────────────
+		cvEpicTopBeam(c, accent, active, completed)
+
 		// ── 1. Header bar ───────────────────────────────────────────────
 		headBtn := ui.ButtonBase(c.Key("cvind-epic-head")).
 			AlignItems(ui.Center).
 			Justify(ui.SpaceBetween).
-			Padding(9.75, 13).
+			Padding(9.25, 13).
 			Label(ep.Title)
 		if headBtn.Hovered() {
 			headBtn.Background(rowHover(p))
@@ -209,15 +351,12 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 		}
 		headBtn.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(7.5).MinWidth(0).Shrink(1).Children(func() {
-				// Animated emblem
-				if active {
-					cvIndSpin(c, p, 13)
-				} else {
-					ui.Icon(c, cviiTarget).Size(13, 13).TextColor(accent).Shrink(0)
-				}
-				// Compact EPIC pill + revision badge when steered/amended
-				ui.Box(c).Padding(1.5, 5.5).Radius(4).Background(accent.Alpha(0.16)).Shrink(0).Children(func() {
-					cvIndText(c, i18n.T("chat.epic.badge", "EPIC"), textXs-1, 12, accent).FontWeight(600)
+				// GPU Orbital Emblem
+				cvEpicEmblem(c, p, accent, active, completed)
+
+				// Signature EPIC pill + revision badge when steered/amended
+				ui.Box(c).Padding(1.5, 6).Radius(4).Background(accent.Alpha(0.18)).Border(1, accent.Alpha(0.28)).Shrink(0).Children(func() {
+					cvIndText(c, i18n.T("chat.epic.badge", "EPIC"), textXs-1, 12, accent).FontWeight(700)
 				})
 				if ep.Revision > 1 {
 					ui.Box(c).Padding(1.5, 4.5).Radius(4).Background(p.MutedForeground.Alpha(0.12)).Shrink(0).Children(func() {
@@ -226,9 +365,9 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 				}
 				// Title or active smart headline when collapsed
 				headTitle := ep.Title
-				weight := 500
+				weight := 600
 				if !open && ep.SmartStatus.Headline != "" {
-					headTitle, weight = ep.SmartStatus.Headline, 400
+					headTitle, weight = ep.SmartStatus.Headline, 500
 				}
 				lbl := cvIndText(c.Key("epic-lbl"), headTitle, textSm, 16.25, p.Foreground).
 					FontWeight(weight).MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0)
@@ -240,13 +379,24 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 			})
 
 			ui.Row(c).AlignItems(ui.Center).Gap(6.5).Shrink(0).Children(func() {
+				// Parallel active workers live telemetry pill
+				if ep.Progress.ActiveWorkers > 0 && !ep.Paused && !completed {
+					ui.Row(c.Key("epic-workers-pill")).AlignItems(ui.Center).Gap(4).
+						Padding(1.5, 6).Radius(999).Background(p.Primary.Alpha(0.14)).Shrink(0).Children(func() {
+						wDot := ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Primary).Shrink(0)
+						cvIndPulse(c, wDot)
+						wLbl := i18n.T("chat.epic.workers", "{{n}} active", "n", strconv.Itoa(ep.Progress.ActiveWorkers))
+						cvIndText(c, wLbl, textXs-0.5, 13, p.Primary).FontWeight(600)
+					})
+				}
+
 				// Phase badge
 				phaseText := epicPhaseLabel(ep.Phase)
 				if ep.Paused {
 					phaseText = i18n.T("chat.epic.paused", "Paused")
 				}
-				ui.Box(c).Padding(1.5, 6).Radius(999).Background(accent.Alpha(0.14)).Shrink(0).Children(func() {
-					cvIndText(c, phaseText, textXs-0.5, 13, accent).FontWeight(500)
+				ui.Box(c).Padding(1.5, 6.5).Radius(999).Background(accent.Alpha(0.16)).Shrink(0).Children(func() {
+					cvIndText(c, phaseText, textXs-0.5, 13, accent).FontWeight(600)
 				})
 				if ep.Progress.ChecksPassed > 0 {
 					ui.Row(c).AlignItems(ui.Center).Gap(2.5).Shrink(0).Children(func() {
@@ -260,6 +410,7 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 						mgRoll(c, "epic-rwk", strconv.Itoa(ep.Progress.Rework), textXs, 13/textXs, cvIndAmber(p))
 					})
 				}
+				mgRoll(c, "epic-pct", strconv.Itoa(pctInt)+"%", textXs, 13/textXs, accent)
 				trackA := float32(0.20)
 				if p.Dark {
 					trackA = 0.24
@@ -273,11 +424,11 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 			})
 		})
 
-		// ── 2. 4-Stage Animated Phase Track & Progress Shimmer Bar ──────
-		a.cvEpicPhaseTrack(c, p, ep, accent, active)
+		// ── 2. 4-Stage Animated Phase Track & GPU Shimmer Progress Bar ──
+		a.cvEpicPhaseTrack(c, p, ep, accent, active, targetFrac)
 
-		// ── 3. Intelligent Smart Status Ticker ──────────────────────────
-		a.cvEpicSmartTicker(c, p, ep)
+		// ── 3. Intelligent GPU-Shimmering Smart Status Ticker ───────────
+		a.cvEpicSmartTicker(c, p, ep, active)
 
 		// ── 4. Bounded Expandable Milestone & Verification Drawer ───────
 		cvIndCollapse(c, "cvind-epic-drawer", open, func() {
@@ -343,6 +494,17 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 					}
 					specMeta = "spec #" + h
 				}
+				if ep.Progress.ChecksPassed > 0 || ep.Progress.ChecksFailed > 0 {
+					chkMeta := "✓" + strconv.Itoa(ep.Progress.ChecksPassed)
+					if ep.Progress.ChecksFailed > 0 {
+						chkMeta += " · ✗" + strconv.Itoa(ep.Progress.ChecksFailed)
+					}
+					if specMeta != "" {
+						specMeta += " · " + chkMeta
+					} else {
+						specMeta = chkMeta
+					}
+				}
 				if ep.Progress.ActiveWorkers > 0 {
 					wTxt := i18n.T("chat.epic.workers", "{{n}} active", "n", strconv.Itoa(ep.Progress.ActiveWorkers))
 					if specMeta != "" {
@@ -367,7 +529,7 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 						ui.Icon(c, cviiPencil).Size(10.5, 10.5).TextColor(p.MutedForeground)
 						cvIndText(c, steerLbl, textXs, 13, p.MutedForeground)
 					})
-					if ep.Phase != "completed" {
+					if !completed {
 						btnIcon := cviiPause
 						btnLbl := i18n.T("chat.epic.pause", "Pause")
 						if ep.Paused {
@@ -402,81 +564,170 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 	})
 }
 
-func (a *App) cvEpicPhaseTrack(c *ui.Context, p *theme.Palette, ep *api.CVIndEpic, accent ui.Color, active bool) {
+func (a *App) cvEpicPhaseTrack(c *ui.Context, p *theme.Palette, ep *api.CVIndEpic, accent ui.Color, active bool, targetFrac float32) {
 	phaseIdx := epicPhaseIndex(ep.Phase)
-	targetFrac := epicProgressFraction(ep)
+	anim := active && epicAnimAllowed(c)
+	snap := cvIndPulseStill || c.Preferences().ReduceMotion || w3On()
 
-	ui.Column(c).Padding(0, 13, 6.5, 13).Gap(5).Shrink(0).Children(func() {
-		// 4-Stage horizontal nodes
+	ui.Column(c).Padding(0, 13, 7.5, 13).Gap(6.5).Shrink(0).Children(func() {
+		// 4-Stage horizontal orbital nodes + animated rails
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(4).Children(func() {
 			for i, name := range epicPhaseNames {
 				done := phaseIdx > i || ep.Phase == "completed"
 				curr := phaseIdx == i && ep.Phase != "completed"
+				nodeDone, nodeCurr := done, curr
 
 				ui.Row(c).AlignItems(ui.Center).Gap(4.5).Shrink(0).Children(func() {
-					dot := ui.Box(c.Key("epic-ph-dot-" + name)).Size(6, 6).Radius(3).Shrink(0)
-					switch {
-					case done:
-						dot.Background(msgGreen(p))
-					case curr:
-						dot.Background(accent)
-						if active {
-							cvIndPulse(c, dot)
+					ui.Box(c.Key("epic-ph-dot-"+name)).Size(12, 12).Shrink(0).Draw(func(pt *ui.Painter, box ui.Rect) {
+						cx, cy := box.X+box.W/2, box.Y+box.H/2
+						switch {
+						case nodeDone:
+							pt.FillCircle(cx, cy, 4.5, msgGreen(p).Alpha(0.22))
+							pt.FillCircle(cx, cy, 2.8, msgGreen(p))
+						case nodeCurr:
+							if anim {
+								pt.AnimationFrameRate(d1LoopFPS)
+								t := epicPhaseSweep(pt.Now(), 1600*time.Millisecond)
+								// Expanding concentric ripple halo
+								pt.FillCircle(cx, cy, 3.0+3.2*t, accent.Alpha(0.40*(1-t)))
+								pt.FillCircle(cx, cy, 3.2, accent)
+								pt.FillCircle(cx, cy, 1.3, ui.Hex("#ffffff").Alpha(0.85))
+							} else {
+								pt.FillCircle(cx, cy, 5.0, accent.Alpha(0.24))
+								pt.FillCircle(cx, cy, 3.0, accent)
+							}
+						default:
+							pt.FillCircle(cx, cy, 2.6, p.MutedForeground.Alpha(0.28))
 						}
-					default:
-						dot.Background(p.MutedForeground.Alpha(0.25))
-					}
+					})
+
 					fg := p.MutedForeground.Alpha(0.55)
 					weight := 400
 					if done {
 						fg = p.MutedForeground
 					} else if curr {
-						fg, weight = p.Foreground, 500
+						fg, weight = p.Foreground, 600
 					}
 					cvIndText(c, epicPhaseLabel(name), textXs-0.5, 13, fg).FontWeight(weight)
 				})
 
 				if i < len(epicPhaseNames)-1 {
-					lineCol := p.Border.Alpha(0.35)
+					railTarget := float32(0)
 					if phaseIdx > i {
-						lineCol = accent.Alpha(0.55)
+						railTarget = 1
+					} else if phaseIdx == i && active {
+						railTarget = 0.35
 					}
-					ui.Box(c).Height(1.5).Grow(1).Radius(1).Background(lineCol)
+					rail := ui.Box(c.Key("epic-ph-rail-" + name)).Height(2.5).Grow(1).Radius(1.25)
+					var railFill float32
+					if snap {
+						rail.Jump(epicRailKey(i), railTarget)
+						railFill = railTarget
+					} else {
+						railFill = rail.AnimateWith(epicRailKey(i), railTarget, 360*time.Millisecond, twEaseOut)
+					}
+					railActive := phaseIdx == i && anim
+					railCompleted := phaseIdx > i
+					rail.Draw(func(pt *ui.Painter, box ui.Rect) {
+						if box.W <= 0 {
+							return
+						}
+						pt.Fill(box, p.Border.Alpha(0.32), box.H/2)
+						if railFill > 0.01 {
+							fw := box.W * min(max(railFill, 0), 1)
+							fr := ui.Rect{X: box.X, Y: box.Y, W: fw, H: box.H}
+							col := accent.Alpha(0.75)
+							if railCompleted {
+								col = msgGreen(p).Alpha(0.72)
+							}
+							pt.Fill(fr, col, box.H/2)
+						}
+						if railActive {
+							pt.AnimationFrameRate(d1LoopFPS)
+							t := epicPhaseSweep(pt.Now(), 1500*time.Millisecond)
+							pulseW := min(box.W*0.38, 36)
+							px := box.X + (box.W+pulseW)*t - pulseW
+							pt.Clip(box, box.H/2, func() {
+								pt.FillGradient(ui.Rect{X: px, Y: box.Y, W: pulseW, H: box.H}, ui.LinearGradient{
+									Angle: 90,
+									Stops: []ui.GradientStop{
+										{Color: accent.Alpha(0), At: 0},
+										{Color: accent.Alpha(0.90), At: 0.55},
+										{Color: ui.Hex("#ffffff").Alpha(0.80), At: 0.85},
+										{Color: accent.Alpha(0), At: 1},
+									},
+								}, box.H/2)
+							})
+						}
+					})
 				}
 			}
 		})
 
-		// Smooth GPU progress bar with breathing glow when active (respects cvIndPulseStill)
-		fillFrac := targetFrac
-		if fillFrac < 0 {
-			fillFrac = 0
+		// Smooth Spring GPU progress bar with specular shimmer sweep
+		bar := ui.Box(c.Key("epic-bar-track")).Height(6).Radius(3)
+		var fillFrac float32
+		if snap {
+			bar.Jump(epicBarFracKey{}, targetFrac)
+			fillFrac = targetFrac
+		} else {
+			fillFrac = bar.Spring(epicBarFracKey{}, targetFrac, mcSpringSoft)
 		}
-		if fillFrac > 1 {
-			fillFrac = 1
-		}
-		ui.Row(c.Key("epic-bar-track")).Height(3.5).Radius(2).Background(p.Border.Alpha(0.3)).Clip().Children(func() {
-			if fillFrac > 0 {
-				fill := ui.Box(c.Key("epic-bar-fill")).Height(3.5).Grow(fillFrac).Radius(2).Background(accent)
-				if active {
-					cvIndPulse(c, fill)
-				}
+		fillFrac = min(max(fillFrac, 0), 1)
+
+		bar.Draw(func(pt *ui.Painter, box ui.Rect) {
+			if box.W <= 0 || box.H <= 0 {
+				return
 			}
-			if rem := 1 - fillFrac; rem > 0 {
-				ui.Box(c).Height(3.5).Grow(rem)
+			r := box.H / 2
+			pt.Fill(box, p.Border.Alpha(0.30), r)
+			fw := box.W * fillFrac
+			if fw < 1 {
+				return
+			}
+			fillRect := ui.Rect{X: box.X, Y: box.Y, W: fw, H: box.H}
+			pt.FillGradient(fillRect, ui.LinearGradient{
+				Angle: 90,
+				Stops: []ui.GradientStop{
+					{Color: accent.Alpha(0.78), At: 0},
+					{Color: accent, At: 0.82},
+					{Color: accent.Alpha(0.95), At: 1},
+				},
+			}, r)
+
+			if anim {
+				pt.AnimationFrameRate(d1LoopFPS)
+				t := d1ShimmerAt(pt.Now())
+				beamW := max(fw*0.36, 32)
+				bx := box.X + (fw+beamW)*t - beamW
+				pt.Clip(fillRect, r, func() {
+					pt.FillGradient(ui.Rect{X: bx, Y: box.Y, W: beamW, H: box.H}, ui.LinearGradient{
+						Angle: 90,
+						Stops: []ui.GradientStop{
+							{Color: ui.Hex("#ffffff").Alpha(0), At: 0},
+							{Color: ui.Hex("#ffffff").Alpha(0.42), At: 0.48},
+							{Color: ui.Hex("#ffffff").Alpha(0.62), At: 0.62},
+							{Color: ui.Hex("#ffffff").Alpha(0), At: 1},
+						},
+					}, r)
+				})
+				// Bright leading-edge spark
+				pt.FillCircle(box.X+fw-r, box.Y+r, r*0.72, ui.Hex("#ffffff").Alpha(0.78))
 			}
 		})
 	})
 }
 
-func (a *App) cvEpicSmartTicker(c *ui.Context, p *theme.Palette, ep *api.CVIndEpic) {
+func (a *App) cvEpicSmartTicker(c *ui.Context, p *theme.Palette, ep *api.CVIndEpic, active bool) {
 	ss := ep.SmartStatus
 	if ss.Headline == "" {
 		return
 	}
 	var (
-		bg  ui.Color
-		fg  ui.Color
-		ico *ui.SVG
+		bg      ui.Color
+		fg      ui.Color
+		ico     *ui.SVG
+		shimmer bool
 	)
 	switch ss.Kind {
 	case "escalated":
@@ -484,7 +735,7 @@ func (a *App) cvEpicSmartTicker(c *ui.Context, p *theme.Palette, ep *api.CVIndEp
 		fg = cvIndRed(p)
 		ico = cviiTriangleAlert
 	case "rework":
-		bg = ui.Hex("#cba887").Alpha(0.12)
+		bg = ui.Hex("#cba887").Alpha(0.14)
 		fg = cvIndAmber(p)
 		ico = cviiRefreshCw
 	case "paused":
@@ -492,28 +743,35 @@ func (a *App) cvEpicSmartTicker(c *ui.Context, p *theme.Palette, ep *api.CVIndEp
 		fg = p.MutedForeground
 		ico = cviiPause
 	case "verifying":
-		bg = p.Primary.Alpha(0.08)
+		bg = p.Primary.Alpha(0.10)
 		fg = p.Foreground
 		ico = cviiFlaskConical
+		shimmer = active
 	case "completed":
-		bg = msgGreen(p).Alpha(0.10)
+		bg = msgGreen(p).Alpha(0.12)
 		fg = msgGreen(p)
 		ico = cviiCircleCheck
 	default:
-		bg = p.MutedForeground.Alpha(0.05)
-		fg = p.MutedForeground
+		bg = p.Primary.Alpha(0.06)
+		fg = p.Foreground
 		ico = cviiWaypoints
+		shimmer = active
 	}
 
 	line := ss.Headline
 	if ss.Detail != "" {
 		line += " · " + ss.Detail
 	}
-	ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(4.5, 13).
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 13).
 		BorderWidth(1, 0, 0, 0).BorderColor(p.Border.Alpha(0.28)).
 		Background(bg).Children(func() {
 		ui.Icon(c, ico).Size(11, 11).TextColor(fg).Shrink(0)
-		cvIndText(c, line, textXs, 13.5, fg).MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0)
+		if shimmer && epicAnimAllowed(c) {
+			m1ShimmerOn(c, p, ui.RichText(c, mpShimmer(c, p, []ui.Span{{Text: line, Size: textXs}})...).
+				FontSize(textXs).LineHeight(13.5/textXs).MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0))
+		} else {
+			cvIndText(c, line, textXs, 13.5, fg).MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0)
+		}
 	})
 }
 
@@ -538,7 +796,7 @@ func (a *App) cvEpicMilestone(c *ui.Context, p *theme.Palette, id string, t *cvI
 	ui.Column(c).Shrink(0).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Margin(0, 0, 4.5, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).MinWidth(0).Shrink(1).Children(func() {
-				dot := ui.Box(c).Size(5, 5).Radius(2.5).Shrink(0)
+				dot := ui.Box(c).Size(5.5, 5.5).Radius(2.75).Shrink(0)
 				switch ms.Status {
 				case "done":
 					dot.Background(msgGreen(p))
@@ -575,7 +833,11 @@ func (a *App) cvEpicMilestone(c *ui.Context, p *theme.Palette, id string, t *cvI
 }
 
 func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, id string, t *cvIndT, tk *api.CVIndEpicTask, generating bool) ui.Element {
-	return ui.Row(c.Key("epic-tk-"+tk.ID)).AlignItems(ui.Center).Gap(6.5).Children(func() {
+	row := ui.Row(c.Key("epic-tk-"+tk.ID)).AlignItems(ui.Center).Gap(6.5)
+	if tk.LastFailure != "" && (tk.Status == "rework" || tk.Status == "escalated") {
+		row.Tooltip(tk.LastFailure)
+	}
+	return row.Children(func() {
 		icon := func(svg *ui.SVG, col ui.Color) { ui.Icon(c, svg).Size(12.5, 12.5).TextColor(col).Shrink(0) }
 		fg := p.MutedForeground
 		switch tk.Status {
@@ -585,7 +847,7 @@ func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, id string, t *cvInd
 			icon(cviiBan, p.MutedForeground.Alpha(0.45))
 			fg = p.MutedForeground.Alpha(0.55)
 		case "in_progress":
-			if generating {
+			if generating || tk.WorkerLabel != "" {
 				cvIndSpin(c, p, 12.5)
 			} else {
 				icon(cviiCircle, p.Primary)
@@ -616,6 +878,13 @@ func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, id string, t *cvInd
 
 		if tk.Priority > 0 && tk.Status != "done" && tk.Status != "skipped" {
 			cvIndText(c, "▲", textXs-1, 12, p.Primary).Shrink(0)
+		}
+
+		// Live parallel worker badge for in-flight tasks
+		if tk.WorkerLabel != "" && (tk.Status == "in_progress" || tk.Status == "verifying") {
+			ui.Box(c).Padding(1, 5).Radius(4).Background(p.Primary.Alpha(0.14)).Shrink(0).Children(func() {
+				cvIndText(c, "@"+tk.WorkerLabel, textXs-1, 12, p.Primary).FontWeight(500)
+			})
 		}
 
 		// Trailing evidence / rework chip

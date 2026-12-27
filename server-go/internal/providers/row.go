@@ -42,6 +42,7 @@ var columns = []column{
 	{"isResponseAPI", "is_response_api", kBool, false},
 	{"useMaxCompletionTokens", "use_max_completion_tokens", kBool, false},
 	{"customHeaders", "custom_headers", kText, false},
+	{"clientFingerprint", "client_fingerprint", kText, false},
 	{"imageGenerationMode", "image_generation_mode", kText, false},
 	{"apiFormat", "api_format", kText, false},
 	{"acpCommand", "acp_command", kText, false},

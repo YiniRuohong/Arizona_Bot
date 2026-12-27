@@ -151,3 +151,54 @@ func TestEpicIndicatorHundredTasksBoundedScroll(t *testing.T) {
 	}, 900, 720)
 	tt.Frame()
 }
+
+func TestEpicIndicatorAnimatedActiveAndCompletedStates(t *testing.T) {
+	prevStill := cvIndPulseStill
+	cvIndPulseStill = false
+	defer func() { cvIndPulseStill = prevStill }()
+
+	ep := &api.CVIndEpic{
+		Exists:        true,
+		OwnerThreadID: "th-anim",
+		Title:         "Animated Parallel Epic",
+		Phase:         "build",
+		SpecHash:      "abcdef1234567890",
+		Progress:      api.CVIndEpicProgress{Done: 2, Total: 5, InProgress: 2, Verifying: 0, Rework: 1, ActiveWorkers: 2, ChecksPassed: 6, ChecksFailed: 1},
+		SmartStatus:   api.CVIndEpicSmartStatus{Kind: "active", Headline: "Running 2 parallel workers", Detail: "T3 & T4"},
+		Milestones: []api.CVIndEpicMilestone{
+			{
+				ID: "M1", Title: "Core", Status: "in_progress", Done: 2, Total: 5,
+				Tasks: []api.CVIndEpicTask{
+					{ID: "T1", Title: "Init", Status: "done"},
+					{ID: "T2", Title: "Spec", Status: "done"},
+					{ID: "T3", Title: "Parser", Status: "in_progress", WorkerLabel: "parser"},
+					{ID: "T4", Title: "UI", Status: "in_progress", WorkerLabel: "ui"},
+					{ID: "T5", Title: "Tests", Status: "rework", ReworkCycles: 1, MaxReworkCycles: 3, LastFailure: "unit: 1 failed"},
+				},
+			},
+		},
+	}
+
+	a := &App{generating: map[string]bool{"th-anim": true}}
+	th := a.cvIndThread("th-anim")
+	th.epic = ep
+	th.epicOpen = true
+	th.epicSeen = true
+
+	p := theme.Dark()
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(900).Height(720).Children(func() {
+			a.cvEpicIndicator(c, p, "th-anim", th, true)
+		})
+	}, 900, 720)
+	tt.Frame()
+
+	// Transition to completed (converged) state and render again.
+	ep.Phase = "completed"
+	ep.Progress.Done = 5
+	ep.Progress.InProgress = 0
+	ep.Progress.Rework = 0
+	ep.Progress.ActiveWorkers = 0
+	ep.SmartStatus = api.CVIndEpicSmartStatus{Kind: "completed", Headline: "Converged — all checks green"}
+	tt.Frame()
+}

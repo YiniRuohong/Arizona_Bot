@@ -1602,6 +1602,10 @@ func (m *migrator) createTables() {
 	m.try(func() {
 		m.must(`ALTER TABLE providers ADD COLUMN acp_env TEXT`)
 	})
+	// Migration: per-provider client fingerprint override (none | codex | claude-code)
+	m.try(func() {
+		m.must(`ALTER TABLE providers ADD COLUMN client_fingerprint TEXT`)
+	})
 	// Migration: Add install_url column to plugins table for update checks
 	m.try(func() {
 		m.must(`ALTER TABLE plugins ADD COLUMN install_url TEXT`)

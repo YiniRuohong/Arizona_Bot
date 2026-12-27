@@ -1,6 +1,8 @@
 import type { AgentOrchestrationSettings } from '../lib/managedAgents';
 
 // Application settings type definitions
+export type ClientFingerprint = 'none' | 'codex' | 'claude-code';
+
 export interface AppSettings {
     // General settings
     general: {
@@ -186,6 +188,8 @@ export interface AppSettings {
         preferIpv4?: boolean;
         // PEM CA bundle path for corporate TLS-intercepting proxies (Zscaler etc.)
         caCertPath?: string;
+        // Global default outgoing LLM client fingerprint: 'none' | 'codex' | 'claude-code'
+        clientFingerprint?: ClientFingerprint;
     };
 
     // Data settings

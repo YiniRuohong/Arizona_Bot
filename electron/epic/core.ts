@@ -701,6 +701,14 @@ export function claimEpicTask(
 
     writeJsonAtomic(statePath(rootDir), state);
     const snapshot = buildSnapshot(rootDir, manifest, state);
+    const parallelReadyTaskIds: string[] = [];
+    for (const m of manifest.milestones) {
+        for (const t of m.tasks) {
+            if (t.id !== chosen.task.id && state.tasks[t.id]?.status === 'ready') {
+                parallelReadyTaskIds.push(t.id);
+            }
+        }
+    }
     return {
         task: chosen.task,
         milestoneId: chosen.milestone.id,
@@ -708,6 +716,7 @@ export function claimEpicTask(
         reworkContext,
         nanoRules: manifest.nanoRules,
         steeringNotes: manifest.steeringNotes ?? [],
+        parallelReadyTaskIds,
         specPath: specPath(rootDir),
         snapshot,
     };
@@ -758,15 +767,29 @@ export function verifyEpicTask(
     if (!taskDef) throw new EpicError(`Unknown task "${taskId}"`, 404);
 
     const now = new Date().toISOString();
-    const records: EpicCheckRecord[] = checks.map(c => ({
-        name: String(c.name),
-        command: c.command ? String(c.command) : undefined,
-        passed: Boolean(c.passed),
-        exitCode: typeof c.exitCode === 'number' ? c.exitCode : c.passed ? 0 : 1,
-        durationMs: typeof c.durationMs === 'number' ? c.durationMs : undefined,
-        summary: c.summary ? String(c.summary) : undefined,
-        recordedAt: now,
-    }));
+    const records: EpicCheckRecord[] = checks.map((c, idx) => {
+        const name = typeof c?.name === 'string' ? c.name.trim() : '';
+        const command = typeof c?.command === 'string' ? c.command.trim() : '';
+        const summary = typeof c?.summary === 'string' ? c.summary.trim() : '';
+        if (!name) {
+            throw new EpicError(`Verification check #${idx + 1} requires a non-empty "name".`, 400);
+        }
+        if (!command && !summary) {
+            throw new EpicError(
+                `Verification check "${name}" requires real evidence: provide a "command" or "summary".`,
+                400
+            );
+        }
+        return {
+            name,
+            command: command || undefined,
+            passed: Boolean(c.passed),
+            exitCode: typeof c.exitCode === 'number' ? c.exitCode : c.passed ? 0 : 1,
+            durationMs: typeof c.durationMs === 'number' ? c.durationMs : undefined,
+            summary: summary || undefined,
+            recordedAt: now,
+        };
+    });
 
     rt.verifyRuns += 1;
     rt.lastChecks = records;

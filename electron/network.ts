@@ -90,6 +90,8 @@ export interface NetworkSettings {
     preferIpv4?: boolean;
     /** Path to a PEM CA bundle for corporate TLS-intercepting proxies (Zscaler etc.). */
     caCertPath?: string;
+    /** Global default outgoing LLM client fingerprint: 'none' | 'codex' | 'claude-code'. */
+    clientFingerprint?: 'none' | 'codex' | 'claude-code';
 }
 
 /** Five minutes: the header timeout opencode/codex users are used to for reasoning models. */
@@ -148,6 +150,7 @@ const defaultNetworkSettings: NetworkSettings = {
     userAgent: undefined,
     preferIpv4: false,
     caCertPath: undefined,
+    clientFingerprint: 'none',
 };
 
 const clamp = (value: number, min: number, max: number): number => {
@@ -244,6 +247,10 @@ function normalizeNetworkSettings(raw: unknown): NetworkSettings {
             typeof (source as Record<string, unknown>).caCertPath === 'string' && ((source as Record<string, unknown>).caCertPath as string).trim().length > 0
                 ? ((source as Record<string, unknown>).caCertPath as string).trim()
                 : undefined,
+        clientFingerprint:
+            source.clientFingerprint === 'codex' || source.clientFingerprint === 'claude-code' || source.clientFingerprint === 'none'
+                ? source.clientFingerprint
+                : 'none',
     };
 }
 

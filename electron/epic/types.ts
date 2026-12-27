@@ -219,6 +219,7 @@ export interface EpicClaimResult {
     reworkContext?: string;
     nanoRules: string[];
     steeringNotes: string[];
+    parallelReadyTaskIds: string[];
     specPath: string;
     snapshot: EpicSnapshot;
 }

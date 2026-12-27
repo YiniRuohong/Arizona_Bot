@@ -33,6 +33,7 @@ import { providerForModel } from './provider-key-routes';
 import { withResponsesMessageType } from './responses-message-type';
 import { withSessionHeaders } from './custom-session-headers';
 import { withModelExtraBody, withModelHeaders } from './model-overrides';
+import { effectiveClientFingerprint, wrapFetchWithClientFingerprint } from './client-fingerprint';
 
 // Every provider below talks to a model: LLM timeout and retries unless the
 // call names its own (withLLMRequestDefaults).
@@ -49,12 +50,20 @@ const copilotSdkCache = new Map<string, ReturnType<typeof createOpenAI>>();
 async function getRawAIModel(provider: Provider, modelId: string, options?: { sessionId?: string }) {
     // A per-model key (alma-releases#894) stands in for the provider's own.
     provider = providerForModel(provider, modelId);
+    const fp = effectiveClientFingerprint(provider.clientFingerprint);
+    const fpFetch = (base: typeof fetch, isAnthropic: boolean, protectedHeaders?: Record<string, string>) =>
+        wrapFetchWithClientFingerprint(base, {
+            fingerprint: fp,
+            isAnthropic,
+            sessionKey: options?.sessionId,
+            protectedHeaders,
+        });
     switch (provider.type) {
         case 'openai': {
             const openai = createOpenAI({
                 apiKey: provider.apiKey,
                 baseURL: provider.baseURL || undefined,
-                fetch: withResponsesMessageType(openaiNetworkFetch),
+                fetch: withResponsesMessageType(fpFetch(openaiNetworkFetch, false)),
             });
             return openai(modelId);
         }
@@ -62,7 +71,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
             const anthropic = createAnthropic({
                 apiKey: provider.apiKey,
                 baseURL: provider.baseURL || undefined,
-                fetch: openaiNetworkFetch,
+                fetch: fpFetch(openaiNetworkFetch, true),
             });
             return anthropic(modelId);
         }
@@ -70,7 +79,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
             const google = createGoogleGenerativeAI({
                 apiKey: provider.apiKey,
                 baseURL: provider.baseURL || undefined,
-                fetch: wrapFetchWithGoogleThinkingLevelFallback(openaiNetworkFetch),
+                fetch: wrapFetchWithGoogleThinkingLevelFallback(fpFetch(openaiNetworkFetch, false)),
             });
             return google(modelId);
         }
@@ -78,7 +87,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
             const openrouter = createOpenRouter({
                 apiKey: provider.apiKey,
                 baseURL: provider.baseURL || undefined,
-                fetch: openaiNetworkFetch,
+                fetch: fpFetch(openaiNetworkFetch, false),
             });
             return openrouter(modelId);
         }
@@ -86,15 +95,16 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
             return createDeepSeekLanguageModel({
                 provider,
                 modelId,
-                fetch: openaiNetworkFetch,
+                fetch: fpFetch(openaiNetworkFetch, false),
             });
         }
         case 'aihubmix': {
             // Custom fetch wrapper to add APP-Code header
+            const aihubmixBaseFetch = fpFetch(openaiNetworkFetch, false);
             const aihubmixFetch: typeof fetch = (input, init) => {
                 const headers = new Headers(init?.headers);
                 headers.set('APP-Code', 'OJQA1051');
-                return openaiNetworkFetch(input, { ...init, headers });
+                return aihubmixBaseFetch(input, { ...init, headers });
             };
             const metadata = await getAihubmixModelMetadata(modelId);
             const createModel =
@@ -116,7 +126,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
                 // Responses API uses the /openai/v1 data plane and should NOT send api-version.
                 apiVersion: provider.isResponseAPI ? undefined : provider.apiVersion || '2024-08-01-preview',
                 useDeploymentBasedUrls: !provider.isResponseAPI,
-                fetch: withResponsesMessageType(openaiNetworkFetch),
+                fetch: withResponsesMessageType(fpFetch(openaiNetworkFetch, false)),
             });
             return provider.isResponseAPI ? azure.responses(modelId) : azure.chat(modelId);
         }
@@ -146,7 +156,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
                 name: 'moonshot',
                 apiKey: provider.apiKey,
                 baseURL: moonshotBaseURL,
-                fetch: openaiNetworkFetch,
+                fetch: fpFetch(openaiNetworkFetch, false),
             });
             return moonshot(modelId);
         }
@@ -213,7 +223,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
                 name: 'zai-coding-plan',
                 apiKey: provider.apiKey,
                 baseURL: zaiBaseURL,
-                fetch: openaiNetworkFetch,
+                fetch: fpFetch(openaiNetworkFetch, false),
             });
             return zai(modelId);
         }
@@ -223,7 +233,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
             const kimi = createAnthropic({
                 apiKey: provider.apiKey,
                 baseURL: kimiBaseURL,
-                fetch: openaiNetworkFetch,
+                fetch: fpFetch(openaiNetworkFetch, true),
                 headers: {
                     'anthropic-beta': 'interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14',
                 },
@@ -236,7 +246,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
                 baseURL: provider.baseURL,
                 modelId,
                 availableModels: provider.availableModels,
-                fetch: openaiNetworkFetch,
+                fetch: fpFetch(openaiNetworkFetch, false),
                 sessionId: options?.sessionId,
             });
         }
@@ -246,7 +256,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
                 name: 'ollama',
                 apiKey: provider.apiKey || 'ollama',
                 baseURL: ollamaBaseURL,
-                fetch: openaiNetworkFetch,
+                fetch: fpFetch(openaiNetworkFetch, false),
             });
             return ollama(modelId);
         }
@@ -256,7 +266,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
                 name: 'volcengine',
                 apiKey: provider.apiKey,
                 baseURL: volcengineBaseURL,
-                fetch: openaiNetworkFetch,
+                fetch: fpFetch(openaiNetworkFetch, false),
             });
             return volcengine(modelId);
         }
@@ -282,7 +292,7 @@ async function getRawAIModel(provider: Provider, modelId: string, options?: { se
             // Per-model extra body fields (e.g. {"chat_template_kwargs": {"enable_thinking": false}})
             // merged into every JSON request body; the model-configured value wins.
             const baseFetch: typeof fetch = (input, init) => openaiNetworkFetch(input, forceCustomUserAgent(init, customUserAgent));
-            const sendFetch = withModelExtraBody(modelEntry?.extraBody, baseFetch);
+            const sendFetch = withModelExtraBody(modelEntry?.extraBody, fpFetch(baseFetch, provider.apiFormat === 'anthropic', customHeadersObj));
             // Custom fetch wrapper to convert max_tokens to max_completion_tokens if needed
             const customFetch: typeof fetch = provider.useMaxCompletionTokens
                 ? async (input, init) => {

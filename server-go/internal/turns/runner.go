@@ -437,9 +437,9 @@ func (r *Runner) dbModelWith(p *nodebridge.TurnPrepareResponse, fetch providerut
 	}
 	var name, key, baseURL, customHeaders sql.NullString
 	var useMaxCompletion, isResponseAPI sql.NullBool
-	var apiFormat, availableModels sql.NullString
-	err := db.QueryRow(`select "name","api_key","base_url","custom_headers","use_max_completion_tokens","is_response_api","api_format","available_models" from "providers" where "id"=?`, p.ProviderID).
-		Scan(&name, &key, &baseURL, &customHeaders, &useMaxCompletion, &isResponseAPI, &apiFormat, &availableModels)
+	var apiFormat, availableModels, clientFingerprint sql.NullString
+	err := db.QueryRow(`select "name","api_key","base_url","custom_headers","use_max_completion_tokens","is_response_api","api_format","available_models","client_fingerprint" from "providers" where "id"=?`, p.ProviderID).
+		Scan(&name, &key, &baseURL, &customHeaders, &useMaxCompletion, &isResponseAPI, &apiFormat, &availableModels, &clientFingerprint)
 	if err != nil {
 		return nil, fmt.Errorf("provider %s: %w", p.ProviderID, err)
 	}
@@ -464,12 +464,17 @@ func (r *Runner) dbModelWith(p *nodebridge.TurnPrepareResponse, fetch providerut
 		k := key.String
 		apiKey = &k
 	}
+	fp := ResolveClientFingerprint(clientFingerprint.String, globalClientFingerprint(db))
+	var fpClaudeSub ClaudeSubAuth
+	if r.ClaudeSub != nil {
+		fpClaudeSub = r.ClaudeSub()
+	}
 	var m provider.LanguageModel
 	switch typ {
 	case "custom":
 		if p.CustomRaw {
 			// go-bridge(task setup): a subagent's preferred model is getRawAIModel's.
-			m, err = rawCustomModel(db, p.ProviderID, p.ModelID, name.String, key.String, base, customHeaders.String, useMaxCompletion.Bool, fetch)
+			m, err = rawCustomModel(db, p.ProviderID, p.ModelID, name.String, key.String, base, customHeaders.String, useMaxCompletion.Bool, fp, apiFormat.String == "anthropic", fpClaudeSub, fetch)
 			if err != nil {
 				return nil, err
 			}
@@ -481,17 +486,23 @@ func (r *Runner) dbModelWith(p *nodebridge.TurnPrepareResponse, fetch providerut
 		entry, _ := rawModelEntry(p.ModelID, availableModels.String)
 		headers := withSessionHeaders(modelHeaders(entry, parseCustomHeaders(customHeaders.String)), base, p.ThreadID)
 		sdkH, hErr := sdkHeaders(headers)
-		fetch := withModelExtraBody(entry, fetch)
+		// resolveCustomApiFormat: apiFormat || (isResponseAPI ?
+		// 'openai-responses' : 'openai-chat'), with a model the gateway
+		// passes Responses through for (Magpie) raised to Responses.
+		format := providers.CustomAPIFormat(apiFormat.String, isResponseAPI.Bool, availableModels.String, p.ModelID)
+		fetch := withModelExtraBody(entry, wrapClientFingerprintFetch(fetch, clientFingerprintOpts{
+			Fingerprint:      fp,
+			IsAnthropic:      format == "anthropic",
+			SessionKey:       p.ThreadID,
+			ProtectedHeaders: headers,
+			ClaudeSub:        fpClaudeSub,
+		}))
 		if hErr != nil {
 			// #7: the SDK's getHeaders throws Headers' TypeError inside
 			// doStream, before any fetch (ALMA_NODE_CUSTOM_HEADERS=1 keeps
 			// these turns in Node).
 			fetch = func(*http.Request) (*http.Response, error) { return nil, hErr }
 		}
-		// resolveCustomApiFormat: apiFormat || (isResponseAPI ?
-		// 'openai-responses' : 'openai-chat'), with a model the gateway
-		// passes Responses through for (Magpie) raised to Responses.
-		format := providers.CustomAPIFormat(apiFormat.String, isResponseAPI.Bool, availableModels.String, p.ModelID)
 		switch format {
 		case "anthropic":
 			// createAnthropic({apiKey, baseURL: baseURL || undefined, headers}): no beta header.
@@ -536,10 +547,12 @@ func (r *Runner) dbModelWith(p *nodebridge.TurnPrepareResponse, fetch providerut
 		// .responses explicitly, the rest openai(modelId) — also Responses in
 		// @ai-sdk/openai 4. (Node's prepare built its own model, so it already
 		// logged "[openai] Using Responses API".)
-		m = openai.New(openai.Settings{APIKey: apiKey, BaseURL: base, Fetch: fetch}).Responses(p.ModelID)
+		fpF := wrapClientFingerprintFetch(fetch, clientFingerprintOpts{Fingerprint: fp, IsAnthropic: false, SessionKey: p.ThreadID, ClaudeSub: fpClaudeSub})
+		m = openai.New(openai.Settings{APIKey: apiKey, BaseURL: base, Fetch: fpF}).Responses(p.ModelID)
 	case "anthropic":
 		// createAnthropic({apiKey, baseURL: baseURL || undefined, headers}).
-		s := anthropic.Settings{APIKey: apiKey, Fetch: fetch, Headers: map[string]string{"anthropic-beta": anthropicBetaHeader}}
+		fpF := wrapClientFingerprintFetch(fetch, clientFingerprintOpts{Fingerprint: fp, IsAnthropic: true, SessionKey: p.ThreadID, ClaudeSub: fpClaudeSub})
+		s := anthropic.Settings{APIKey: apiKey, Fetch: fpF, Headers: map[string]string{"anthropic-beta": anthropicBetaHeader}}
 		if base != "" {
 			s.BaseURL = &base
 		}
@@ -582,7 +595,17 @@ func (r *Runner) dbModelWith(p *nodebridge.TurnPrepareResponse, fetch providerut
 			f := false
 			parallel = &f
 		}
-		tm, err := typedModel(pr, p.ModelID, fetch, parallel)
+		typedFetch := fetch
+		if typ != "claude-subscription" && typ != "copilot" && typ != "acp" && typ != "plugin" {
+			isAnth := typ == "kimi-coding-plan" || (typ == "cloudflare-ai-gateway" && strings.Contains(strings.ToLower(base), "/anthropic"))
+			typedFetch = wrapClientFingerprintFetch(fetch, clientFingerprintOpts{
+				Fingerprint: fp,
+				IsAnthropic: isAnth,
+				SessionKey:  p.ThreadID,
+				ClaudeSub:   fpClaudeSub,
+			})
+		}
+		tm, err := typedModel(pr, p.ModelID, typedFetch, parallel)
 		if err != nil {
 			return nil, err
 		}

@@ -784,6 +784,7 @@ export const providers = sqliteTable('providers', {
     useMaxCompletionTokens: integer('use_max_completion_tokens', { mode: 'boolean' }).default(false), // Use max_completion_tokens instead of max_tokens for custom providers
 
     customHeaders: text('custom_headers'), // Custom HTTP headers in JSON format
+    clientFingerprint: text('client_fingerprint'), // Per-provider client fingerprint override: null/empty (follow global) | 'none' | 'codex' | 'claude-code'
     imageGenerationMode: text('image_generation_mode', { enum: ['sync', 'async'] }).default('sync'),
     apiFormat: text('api_format', { enum: ['openai-chat', 'openai-responses', 'anthropic'] }), // API format for custom providers
     // ACP (Agent Communication Protocol) provider fields

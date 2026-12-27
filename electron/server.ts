@@ -274,6 +274,7 @@ import { ptcStats, useGoPtcStats } from './tools/ptcStats';
 import { setTodoChangeCallback, setCurrentThreadId, type TodoState, writeTodos, getTodos, getTodosForThread, mirrorTodoUpdate } from './tools/todoState';
 import * as planWeave from './plan-weave';
 import { registerEpicRoutes } from './epic/routes';
+import { buildEpicTurnContext } from './epic/prompt';
 import { registerReferenceRoutes } from './references/api';
 import { registerLiveTranslateRoutes, type LiveTranslateModelInfo, type LiveTranslateSettings } from './live-translate';
 import { invalidateResolveCache as invalidateReferenceResolveCache } from './references/registry'; // go-bridge(refs)
@@ -475,6 +476,7 @@ const isOpenAIImageModelId = (modelId: string): boolean => /^(?:chatgpt-image|gp
 import { parseStoredSettings } from './services/storedSettings';
 import { ThreadAutoArchiver, AUTO_ARCHIVE_CANDIDATES_SQL, autoArchiveDays, revivePatch, type AutoArchiveCandidate } from './thread-auto-archive';
 import { withSessionHeaders } from './custom-session-headers';
+import { effectiveClientFingerprint, wrapFetchWithClientFingerprint } from './client-fingerprint';
 import { applyLeadStatusCascade, leadArchivePatch, normalizedGtdStatus, wouldCreateLeadCycle, type LeadCascadeStore } from './lead-status-cascade';
 import { botTurnCue, endsOnUser, isBotPerspectiveTurn, projectBotPerspective } from './bot-perspective';
 import { resolveWorktreesDir, setWorktreesDirSettingSource, worktreesDirOverride, worktreesDirSetting } from './worktrees-dir';
@@ -11440,6 +11442,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 isResponseAPI,
                 useMaxCompletionTokens,
                 customHeaders,
+                clientFingerprint,
                 imageGenerationMode,
                 icon,
                 keyRoutes,
@@ -11482,6 +11485,7 @@ Write it in the same language as the user's message (or the agent's reply if the
             if (isResponseAPI !== undefined) additionalUpdates.isResponseAPI = isResponseAPI;
             if (useMaxCompletionTokens !== undefined) additionalUpdates.useMaxCompletionTokens = useMaxCompletionTokens;
             if (customHeaders !== undefined) additionalUpdates.customHeaders = customHeaders;
+            if (clientFingerprint !== undefined) additionalUpdates.clientFingerprint = clientFingerprint;
             if (imageGenerationMode !== undefined) additionalUpdates.imageGenerationMode = imageGenerationMode;
             if (icon !== undefined) additionalUpdates.icon = icon;
             if (keyRoutes !== undefined) additionalUpdates.keyRoutes = sealKeyRoutes(keyRoutes, null);
@@ -14216,6 +14220,14 @@ Write it in the same language as the user's message (or the agent's reply if the
         let model: any;
         // A per-model key (alma-releases#894) stands in for the provider's own.
         provider = providerForModel(provider, modelId);
+        const fp = effectiveClientFingerprint(provider.clientFingerprint);
+        const fpFetch = (base: typeof fetch, isAnthropic: boolean, protectedHeaders?: Record<string, string>) =>
+            wrapFetchWithClientFingerprint(base, {
+                fingerprint: fp,
+                isAnthropic,
+                sessionKey: options?.threadId,
+                protectedHeaders,
+            });
 
         switch (provider.type) {
             case 'openai': {
@@ -14224,7 +14236,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 const openai = createOpenAI({
                     apiKey: provider.apiKey,
                     baseURL: provider.baseURL || undefined,
-                    fetch: withResponsesMessageType(openaiNetworkFetch),
+                    fetch: withResponsesMessageType(fpFetch(openaiNetworkFetch, false)),
                 });
                 // Use Responses API for gpt-5* models, Chat Completions API for others
                 if (openaiRequiresResponsesApi) {
@@ -14239,7 +14251,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 const anthropic = createAnthropic({
                     apiKey: provider.apiKey,
                     baseURL: provider.baseURL || undefined,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, true),
                     // Enable fine-grained tool streaming for real-time tool input updates
                     headers: {
                         'anthropic-beta': 'interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14',
@@ -14252,7 +14264,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 const google = createGoogleGenerativeAI({
                     apiKey: provider.apiKey,
                     baseURL: provider.baseURL || undefined,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, false),
                 });
                 model = google(modelId);
                 break;
@@ -14264,6 +14276,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 const useResponsesApi = provider.isResponseAPI || aihubmixMetadata?.endpoints.includes('responses') === true;
 
                 // Custom fetch wrapper to add APP-Code header and anthropic-beta header for 128K output
+                const aihubmixBaseFetch = fpFetch(openaiNetworkFetch, false);
                 const aihubmixFetch: typeof fetch = (input, init) => {
                     const headers = new Headers(init?.headers);
                     headers.set('APP-Code', 'OJQA1051');
@@ -14271,7 +14284,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     if (supports128KOutput) {
                         headers.set('anthropic-beta', 'output-128k-2025-02-19');
                     }
-                    return openaiNetworkFetch(input, { ...init, headers });
+                    return aihubmixBaseFetch(input, { ...init, headers });
                 };
                 // Select the wire protocol from provider metadata, not a model-name heuristic.
                 if (useResponsesApi) {
@@ -14296,7 +14309,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 const openrouter = createOpenRouter({
                     apiKey: provider.apiKey,
                     baseURL: provider.baseURL || undefined,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, false),
                 });
                 model = openrouter(modelId, {
                     parallelToolCalls: options?.parallelToolCalls,
@@ -14307,7 +14320,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 model = createDeepSeekLanguageModel({
                     provider,
                     modelId,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, false),
                 });
                 break;
             }
@@ -14319,7 +14332,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     name: 'moonshot',
                     apiKey: provider.apiKey,
                     baseURL: moonshotBaseURL,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, false),
                 });
                 model = moonshot(modelId);
                 break;
@@ -14330,7 +14343,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     name: 'volcengine',
                     apiKey: provider.apiKey,
                     baseURL: volcengineBaseURL,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, false),
                 });
                 model = volcengine(modelId);
                 break;
@@ -14447,7 +14460,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     apiVersion: provider.isResponseAPI ? undefined : provider.apiVersion || '2024-08-01-preview',
                     // Use deployment-based URLs: {baseURL}/openai/deployments/{modelId}{path}?api-version={apiVersion}
                     useDeploymentBasedUrls: !provider.isResponseAPI,
-                    fetch: withResponsesMessageType(azureTestFetch(openaiNetworkFetch)),
+                    fetch: withResponsesMessageType(fpFetch(azureTestFetch(openaiNetworkFetch), false)),
                 });
                 model = provider.isResponseAPI ? azure.responses(modelId) : azure.chat(modelId);
                 break;
@@ -14461,7 +14474,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     name: 'zai-coding-plan',
                     apiKey: provider.apiKey,
                     baseURL: zaiBaseURL,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, false),
                 });
                 model = zai(modelId);
                 break;
@@ -14473,7 +14486,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 const kimi = createAnthropic({
                     apiKey: provider.apiKey,
                     baseURL: kimiBaseURL,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, true),
                     headers: {
                         'anthropic-beta': 'interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14',
                     },
@@ -14487,7 +14500,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     baseURL: provider.baseURL,
                     modelId,
                     availableModels: provider.availableModels,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, false),
                     sessionId: options?.threadId,
                 });
                 break;
@@ -14498,7 +14511,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     const anthropic = createAnthropic({
                         apiKey: provider.apiKey,
                         baseURL: provider.baseURL || undefined,
-                        fetch: openaiNetworkFetch,
+                        fetch: fpFetch(openaiNetworkFetch, true),
                         headers: { 'anthropic-beta': 'interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14' },
                     });
                     model = anthropic(modelId);
@@ -14506,7 +14519,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     const google = createGoogleGenerativeAI({
                         apiKey: provider.apiKey,
                         baseURL: provider.baseURL || undefined,
-                        fetch: openaiNetworkFetch,
+                        fetch: fpFetch(openaiNetworkFetch, false),
                     });
                     model = google(modelId);
                 } else {
@@ -14514,7 +14527,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     const openai = createOpenAI({
                         apiKey: provider.apiKey,
                         baseURL: provider.baseURL || undefined,
-                        fetch: openaiNetworkFetch,
+                        fetch: fpFetch(openaiNetworkFetch, false),
                     });
                     model = openai(modelId);
                 }
@@ -14526,7 +14539,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     name: 'ollama',
                     apiKey: provider.apiKey || 'ollama',
                     baseURL: ollamaBaseURL,
-                    fetch: openaiNetworkFetch,
+                    fetch: fpFetch(openaiNetworkFetch, false),
                 });
                 model = ollama(modelId);
                 break;
@@ -14544,12 +14557,12 @@ Write it in the same language as the user's message (or the agent's reply if the
                 // promises (Discord: 小布haly).
                 const modelEntry = provider.availableModels?.find(m => m.id === modelId);
                 customHeadersObj = withModelHeaders(modelEntry?.customHeaders, customHeadersObj);
-                const modelFetch = withModelExtraBody(modelEntry?.extraBody, openaiNetworkFetch);
                 // The chat's id where Command Code (or a {{sessionId}} header) asks for one (Discord: cgyy).
                 customHeadersObj = withSessionHeaders(customHeadersObj, provider.baseURL, options?.threadId);
                 // Determine API format: use apiFormat if set, fallback to isResponseAPI for backwards compatibility;
                 // a model its gateway passes Responses through for goes on Responses (Magpie's Codex/Grok/Copilot GPT).
                 const format = resolveCustomApiFormat(provider, modelId);
+                const modelFetch = withModelExtraBody(modelEntry?.extraBody, fpFetch(openaiNetworkFetch, format === 'anthropic', customHeadersObj));
 
                 if (format === 'anthropic') {
                     // Use Anthropic SDK for Anthropic-compatible APIs
@@ -30825,6 +30838,23 @@ ${memoryList}`;
             } catch (err) {
                 console.error('[ActivityContext] injection failed:', err);
             }
+        }
+
+        // Epic Mode — force activation when the user explicitly selected `/epic`
+        // (or typed `<epic>`), and inject live `<active_epic>` state (frozen spec,
+        // steering notes, nano rules, rework failures, parallel wave) on every turn
+        // of an active epic thread. Returns '' for all non-epic turns.
+        try {
+            const epicCtx = buildEpicTurnContext({
+                threadId,
+                workspaceDir: this.threadWorkspaceDir(threadId),
+                userInvokedEpic: userNamedSkill(threadId, { id: '', name: 'epic' }),
+            });
+            if (epicCtx) {
+                dynamicContext += `\n\n${epicCtx}`;
+            }
+        } catch (err) {
+            console.warn('[Epic] turn context injection failed:', err);
         }
 
         // Retrieved memories and the dynamic context (date, emotion, fatigue,

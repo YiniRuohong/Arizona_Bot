@@ -147,6 +147,11 @@ func (a *App) provPredefCard(c *ui.Context, p *theme.Palette, st *provState, d *
 		}
 		a.provTypeFields(c, p, st, prov, d)
 		switch d.typ {
+		case "copilot", "claude-subscription", "acp":
+		default:
+			a.provClientFingerprintField(c, p, st, prov)
+		}
+		switch d.typ {
 		case "copilot", "claude-subscription", "ollama", "acp":
 		default:
 			if prov.APIKey != "" {
@@ -880,6 +885,7 @@ func (a *App) provCustomCard(c *ui.Context, p *theme.Palette, st *provState, pro
 			}
 			provHintText(c, p, provT("settings.providersUi.apiFormatHint")).Margin(sgTight, 0, 0, 0)
 		})
+		a.provClientFingerprintField(c, p, st, prov)
 		if format == "openai-chat" {
 			if provSwitchRow(c.Key("maxtok"), p, provT("settings.providersUi.useMaxCompletionTokens"), provT("settings.providersUi.maxCompletionTokensHint"), prov.UseMaxCompletionTokens, false) {
 				v := !prov.UseMaxCompletionTokens
@@ -912,6 +918,32 @@ func (a *App) provCustomCard(c *ui.Context, p *theme.Palette, st *provState, pro
 			searchPh: provT("settings.providersUi.searchModelsPlaceholder"), loading: provT("settings.providersUi.fetchingModels"), big: true,
 			showing: "settings.providersUi.showingModelsEnabledShownFirst",
 		})
+	})
+}
+
+// provClientFingerprintField renders the per-provider Client Fingerprint
+// override select (Follow Global / None / Codex / Claude Code).
+func (a *App) provClientFingerprintField(c *ui.Context, p *theme.Palette, st *provState, prov *api.ProvConfig) {
+	id := prov.ID
+	cur := prov.ClientFingerprint
+	if cur != "none" && cur != "codex" && cur != "claude-code" {
+		cur = ""
+	}
+	opts := []selOpt{
+		{"", provT("settings.providersUi.clientFingerprintFollowGlobal")},
+		{"none", i18n.T("settings.network.clientFingerprintNone", "None")},
+		{"codex", i18n.T("settings.network.clientFingerprintCodex", "Codex")},
+		{"claude-code", i18n.T("settings.network.clientFingerprintClaudeCode", "Claude Code")},
+	}
+	provField(c, p, "fingerprint", provT("settings.providersUi.clientFingerprint"), func() {
+		if v, ok := a.provFitSelect(c, p, "prov-fp-"+id, cur, opts); ok && v != cur {
+			var val any = v
+			if v == "" {
+				val = nil
+			}
+			a.provPatch(st, id, map[string]any{"clientFingerprint": val}, func(x *api.ProvConfig) { x.ClientFingerprint = v }, nil)
+		}
+		provHintText(c, p, provT("settings.providersUi.clientFingerprintHint")).Margin(sgTight, 0, 0, 0)
 	})
 }
 

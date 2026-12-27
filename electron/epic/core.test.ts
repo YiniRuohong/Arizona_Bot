@@ -281,4 +281,16 @@ describe('electron/epic core state machine', () => {
             amendEpic(dir, [{ op: 'update_task', taskId: 'T1', deps: ['T3'] }], 'Invalid cycle')
         ).toThrow(EpicError);
     });
+
+    it('reports parallelReadyTaskIds on claim and rejects evidence-free verification checks', () => {
+        initEpic(dir, sampleInput(), { ownerThreadId: 'thread-P' });
+        freezeEpic(dir, '# Spec');
+
+        const claimed = claimEpicTask(dir, { taskId: 'T1', workerLabel: 'worker-1' });
+        expect(claimed.parallelReadyTaskIds).toEqual(['T2']);
+
+        submitEpicTask(dir, 'T1', 'Implemented store');
+        expect(() => verifyEpicTask(dir, 'T1', [{ name: 'empty', passed: true }])).toThrow(EpicError);
+        expect(() => verifyEpicTask(dir, 'T1', [{ name: '', command: 'pnpm test', passed: true }])).toThrow(EpicError);
+    });
 });

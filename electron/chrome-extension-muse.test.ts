@@ -46,6 +46,55 @@ describe('chrome-extension muse helpers', () => {
         expect(decodeMuseDecision('{"op":"done","answer":"Shipped"}')).toBeNull();
     });
 
+    it('decodes visual cursor ops, batched ops (max 3), and norm1000 coordinates', async () => {
+        const { decodeMuseDecision } = await import('./chrome-extension/muse.js');
+        const viewport = { width: 1280, height: 800 };
+
+        expect(
+            decodeMuseDecision('{"op":"type_at","x":500,"y":250,"coordSpace":"norm1000","text":"MacBook","enter":true,"label":"搜索"}', viewport)
+        ).toEqual({
+            op: 'type_at',
+            x: 640,
+            y: 200,
+            text: 'MacBook',
+            enter: true,
+            label: '搜索',
+        });
+
+        expect(
+            decodeMuseDecision(
+                '{"ops":[{"op":"click_at","x":420,"y":180,"label":"点输入框"},{"op":"type","text":"Alma"},{"op":"press","key":"Enter"},{"op":"wait","ms":500}]}',
+                viewport
+            )
+        ).toEqual({
+            ops: [
+                { op: 'click_at', x: 420, y: 180, label: '点输入框' },
+                { op: 'type', text: 'Alma' },
+                { op: 'press', key: 'Enter' },
+            ],
+        });
+
+        expect(
+            decodeMuseDecision('{"op":"drag","fromX":100,"fromY":200,"toX":1500,"toY":900}', viewport)
+        ).toEqual({
+            op: 'drag',
+            fromX: 100,
+            fromY: 200,
+            toX: 1279,
+            toY: 799,
+        });
+
+        expect(
+            decodeMuseDecision('{"op":"scroll_at","x":640,"y":400,"dx":0,"dy":500}', viewport)
+        ).toEqual({
+            op: 'scroll_at',
+            x: 640,
+            y: 400,
+            dx: 0,
+            dy: 500,
+        });
+    });
+
     it('validates goalAllowsUrl with trailing slash normalization and rejects credentials', async () => {
         const { goalAllowsUrl } = await import('./chrome-extension/muse.js');
 

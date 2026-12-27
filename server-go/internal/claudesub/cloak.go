@@ -396,6 +396,27 @@ func (s *Service) Cloak(body *jsjson.Object, model, sessionKey string, streaming
 	return out, headers
 }
 
+// CloakHeaders returns the header-only Claude Code CLI fingerprint for
+// non-Anthropic endpoints whose JSON body must not be rewritten.
+func (s *Service) CloakHeaders(sessionKey string) []Header {
+	version := s.claimedVersion()
+	sessionID := s.SessionID(sessionKey)
+	return []Header{
+		{"user-agent", "claude-cli/" + version + " (external, cli)"},
+		{"X-Claude-Code-Session-Id", sessionID},
+		{"x-app", "cli"},
+		{"x-client-request-id", randomUUID()},
+		{"X-Stainless-Lang", "js"},
+		{"X-Stainless-Package-Version", stainlessPackageVersion},
+		{"X-Stainless-Runtime", "node"},
+		{"X-Stainless-Runtime-Version", stainlessRuntimeVersion},
+		{"X-Stainless-Arch", stainlessArch()},
+		{"X-Stainless-Os", stainlessOS()},
+		{"X-Stainless-Timeout", "600"},
+		{"X-Stainless-Retry-Count", "0"},
+	}
+}
+
 // TurnAccessToken is getAccessToken() for a turn's fetch.
 func (s *Service) TurnAccessToken(ctx context.Context) (string, error) {
 	v, err := s.AccessToken(ctx)

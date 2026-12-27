@@ -222,7 +222,7 @@ func (t settingsTab) name() string {
 // Electron build keys it (by tab id where they agree).
 var settingsSearchKeywords = map[string]string{
 	"general":           "tool model vision coding agent app icon language default notification herdr 通用 工具模型 视觉 语言 图标 通知 智能体",
-	"providers":         "api key base url model openai anthropic gemini copilot provider 供应商 密钥 模型",
+	"providers":         "api key base url model openai anthropic gemini copilot provider fingerprint codex claude code 供应商 密钥 模型 特征 伪装",
 	"agents":            "agent subagent profile crew 智能体 代理",
 	"channels":          "telegram discord feishu lark dingtalk weixin wechat raft bot channel 频道 飞书 钉钉 微信 external 外部对话 会话列表",
 	"projects":          "project workspace folder 项目 工作区",
@@ -248,7 +248,7 @@ var settingsSearchKeywords = map[string]string{
 	"remote-access":     "remote access mobile relay phone 远程 手机 移动",
 	"user-interface":    "ui font size density interface appearance 界面 字体 密度 外观",
 	"color-scheme":      "theme color dark light scheme win98 主题 颜色 深色 浅色 配色",
-	"network":           "network proxy http socks 网络 代理",
+	"network":           "network proxy http socks fingerprint codex claude code 网络 代理 特征 伪装",
 	"keybindings":       "keyboard shortcut hotkey binding 快捷键 键位",
 	"data":              "data export import backup database 数据 导出 导入 备份",
 	"personal":          "personal agent background run routine budget approval dispatch routing 个人 后台 预算 审批 派发 路由",
