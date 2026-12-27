@@ -354,7 +354,21 @@ export const FOLLOWUP_TEXT =
 export const CHECK_IN_SCHEDULE = '30 9,13,17,21 * * *';
 const CHECK_IN_CALENDAR =
     "- their calendar, reminders or anything else you can check that matters today. A calendar event is today's only when today is between its startDay and endDay; a date range you ask for includes its last day.";
+const CHECK_IN_PROACTIVE_LINES = [
+    '- `alma proactive digest` for due follow-ups and open commitments from earlier chats (skip items nudged in the last few hours unless urgent, and run `alma proactive followup nudge <id>` if you bring one up);',
+    '- recent memories (`alma memory list` / `alma memory search`) if something the user casually mentioned earlier is now timely;',
+];
 export const CHECK_IN_PROMPT = [
+    "Check in on the user the way a close friend who also handles things for them would. Look at what's going on before deciding:",
+    '- the conversation above: anything you promised to follow up on, a plan or deadline they mentioned, something they were worried about;',
+    '- `alma personal runs` for background work that finished, failed or is waiting for them;',
+    CHECK_IN_CALENDAR,
+    ...CHECK_IN_PROACTIVE_LINES,
+    'If there is something genuinely worth saying — a reminder at the right moment, a follow-up on what they told you, a heads-up, a result — text them about it in one or two short sentences, in the language you two use.',
+    'Do not text if there is nothing specific to say, if you already texted them in the last few hours and they have not replied, or if it would just be a greeting or small talk. In that case reply exactly "(no output)".',
+].join('\n');
+/** What a routine made in 0.4.2987 was given; one the user rewrote is theirs. */
+const CHECK_IN_PROMPT_042987 = [
     "Check in on the user the way a close friend who also handles things for them would. Look at what's going on before deciding:",
     '- the conversation above: anything you promised to follow up on, a plan or deadline they mentioned, something they were worried about;',
     '- `alma personal runs` for background work that finished, failed or is waiting for them;',
@@ -363,10 +377,11 @@ export const CHECK_IN_PROMPT = [
     'Do not text if there is nothing specific to say, if you already texted them in the last few hours and they have not replied, or if it would just be a greeting or small talk. In that case reply exactly "(no output)".',
 ].join('\n');
 /** What a routine made before 0.4.2987 was given; one the user rewrote is theirs. */
-export const CHECK_IN_PROMPT_BEFORE = CHECK_IN_PROMPT.replace(
+export const CHECK_IN_PROMPT_BEFORE = CHECK_IN_PROMPT_042987.replace(
     CHECK_IN_CALENDAR,
     '- their calendar, reminders or anything else you can check that matters today.'
 );
+const CHECK_IN_PROMPTS_LEGACY = new Set([CHECK_IN_PROMPT_BEFORE, CHECK_IN_PROMPT_042987]);
 
 /** Next to the cron store; `devDataDir` is the dev-only ALMA_USER_DATA_DIR override. */
 export function personalStateDir(devDataDir?: string | null): string {
@@ -921,7 +936,7 @@ export class PersonalAgent implements PersonalAgentApi {
         if (keep) {
             const patch: CheckInPatch = {};
             if (keep.payload?.threadId !== main) patch.threadId = main;
-            if (keep.payload?.systemEvent === CHECK_IN_PROMPT_BEFORE) patch.systemEvent = CHECK_IN_PROMPT;
+            if (keep.payload?.systemEvent && CHECK_IN_PROMPTS_LEGACY.has(keep.payload.systemEvent)) patch.systemEvent = CHECK_IN_PROMPT;
             if (Object.keys(patch).length > 0) yield { op: 'updateJob', id: keep.id, patch: { payload: patch } };
             if (this.state.checkInJobId !== keep.id) {
                 this.state.checkInJobId = keep.id;

@@ -448,9 +448,24 @@ func TestCheckInPromptBroughtUpToDate(t *testing.T) {
 	if checkInPromptBefore == CheckInPrompt || strings.Contains(checkInPromptBefore, "startDay") {
 		t.Fatal("the older prompt is not the older prompt")
 	}
+	if !strings.Contains(CheckInPrompt, "alma proactive digest") || !strings.Contains(CheckInPrompt, "alma memory") {
+		t.Fatal("CheckInPrompt should mention proactive digest and memory")
+	}
+	if !strings.Contains(MainThreadContextText(nil, true), "alma proactive followup add") {
+		t.Fatal("MainThreadContextText should mention alma proactive followup add")
+	}
+	prompt042987 := strings.Join([]string{
+		"Check in on the user the way a close friend who also handles things for them would. Look at what's going on before deciding:",
+		"- the conversation above: anything you promised to follow up on, a plan or deadline they mentioned, something they were worried about;",
+		"- `alma personal runs` for background work that finished, failed or is waiting for them;",
+		checkInCalendar,
+		"If there is something genuinely worth saying — a reminder at the right moment, a follow-up on what they told you, a heads-up, a result — text them about it in one or two short sentences, in the language you two use.",
+		"Do not text if there is nothing specific to say, if you already texted them in the last few hours and they have not replied, or if it would just be a greeting or small talk. In that case reply exactly \"(no output)\".",
+	}, "\n")
 	for _, c := range []struct{ prompt, thread, want string }{
 		{checkInPromptBefore, "main", `{"systemEvent":` + jsonx.MarshalString(CheckInPrompt) + `}`},
 		{checkInPromptBefore, "other", `{"threadId":"main","systemEvent":` + jsonx.MarshalString(CheckInPrompt) + `}`},
+		{prompt042987, "main", `{"systemEvent":` + jsonx.MarshalString(CheckInPrompt) + `}`},
 		{CheckInPrompt, "main", ""},
 		{"Only tell me about the weather.", "main", ""},
 		{"Only tell me about the weather.", "other", `{"threadId":"main"}`},

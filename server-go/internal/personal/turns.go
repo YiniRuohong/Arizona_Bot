@@ -2275,7 +2275,7 @@ func (a *Agent) syncCheckIn(ctx context.Context, s Settings, main string) error 
 		if sv(p, "threadId") != main {
 			patch = append(patch, "threadId", main)
 		}
-		if sv(p, "systemEvent") == checkInPromptBefore {
+		if isLegacyCheckInPrompt(sv(p, "systemEvent")) {
 			patch = append(patch, "systemEvent", CheckInPrompt)
 		}
 		if len(patch) > 0 {

@@ -29,14 +29,30 @@ var CheckInPrompt = strings.Join([]string{
 	"- the conversation above: anything you promised to follow up on, a plan or deadline they mentioned, something they were worried about;",
 	"- `alma personal runs` for background work that finished, failed or is waiting for them;",
 	checkInCalendar,
+	"- `alma proactive digest` for due follow-ups and open commitments from earlier chats (skip items nudged in the last few hours unless urgent, and run `alma proactive followup nudge <id>` if you bring one up);",
+	"- recent memories (`alma memory list` / `alma memory search`) if something the user casually mentioned earlier is now timely;",
+	"If there is something genuinely worth saying — a reminder at the right moment, a follow-up on what they told you, a heads-up, a result — text them about it in one or two short sentences, in the language you two use.",
+	"Do not text if there is nothing specific to say, if you already texted them in the last few hours and they have not replied, or if it would just be a greeting or small talk. In that case reply exactly \"(no output)\".",
+}, "\n")
+
+// checkInPrompt042987 is the 0.4.2987 check-in prompt before proactive digest & memory were added.
+var checkInPrompt042987 = strings.Join([]string{
+	"Check in on the user the way a close friend who also handles things for them would. Look at what's going on before deciding:",
+	"- the conversation above: anything you promised to follow up on, a plan or deadline they mentioned, something they were worried about;",
+	"- `alma personal runs` for background work that finished, failed or is waiting for them;",
+	checkInCalendar,
 	"If there is something genuinely worth saying — a reminder at the right moment, a follow-up on what they told you, a heads-up, a result — text them about it in one or two short sentences, in the language you two use.",
 	"Do not text if there is nothing specific to say, if you already texted them in the last few hours and they have not replied, or if it would just be a greeting or small talk. In that case reply exactly \"(no output)\".",
 }, "\n")
 
 // checkInPromptBefore is CHECK_IN_PROMPT_BEFORE: what a routine made before
 // 0.4.2987 was given; one the user rewrote is theirs.
-var checkInPromptBefore = strings.Replace(CheckInPrompt, checkInCalendar,
+var checkInPromptBefore = strings.Replace(checkInPrompt042987, checkInCalendar,
 	"- their calendar, reminders or anything else you can check that matters today.", 1)
+
+func isLegacyCheckInPrompt(s string) bool {
+	return s == checkInPromptBefore || s == checkInPrompt042987
+}
 
 // DoneMeans is watch.ts DONE_MEANS.
 const DoneMeans = "Done means done the way the user counts it, not the way the chat says it. For code: the change is committed and merged into the main branch (a PR it opened is merged by it, not left open; a branch is not the end), and, when the user ships their work (they may have said so, e.g. \"收尾就是合并、发版、验证发版成功\") or the task said so, released and the release checked to have worked. Follow any rule the user gave in the conversation about what finishing means."
@@ -147,6 +163,7 @@ func MainThreadContextText(pending []PendingLine, herdr bool) string {
 		lines = append(lines, noHerdrCodingLines...)
 	}
 	lines = append(lines, "- Results of routines, dispatched work and external messages arrive here too. `alma personal runs` lists background runs; `alma personal run <id>` shows one.")
+	lines = append(lines, "- Be naturally proactive without being pushy: when a task ends with an obvious open loop (waiting on a reply, an upcoming deadline, a status worth re-checking), ask in one short casual sentence whether to follow up later — never force this on closed or trivial turns. When the user agrees or casually mentions a future plan or commitment, record it quietly with `alma proactive followup add \"<title>\"` (add `--due` or `--cron` when timed).")
 	if len(pending) > 0 {
 		lines = append(lines, "- Waiting for the user's OK (if they agree or decline in words, run `alma personal approve <id>` or `alma personal deny <id>`):")
 		for i, p := range pending {

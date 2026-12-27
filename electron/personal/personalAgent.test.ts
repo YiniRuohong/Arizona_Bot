@@ -927,13 +927,30 @@ describe('PersonalAgent', () => {
         expect(jobs).toHaveLength(1);
 
         // The text of an older version is brought up to date; the user's own stays.
+        expect(CHECK_IN_PROMPT).toContain('alma proactive digest');
+        expect(CHECK_IN_PROMPT).toContain('alma memory');
         jobs[0].payload.systemEvent = CHECK_IN_PROMPT_BEFORE;
         agent.syncCheckIn();
         expect(jobs[0].payload).toMatchObject({ systemEvent: CHECK_IN_PROMPT, threadId: 'main', personalCheckIn: true });
         expect(CHECK_IN_PROMPT_BEFORE).not.toBe(CHECK_IN_PROMPT);
+        const prompt042987 = [
+            "Check in on the user the way a close friend who also handles things for them would. Look at what's going on before deciding:",
+            '- the conversation above: anything you promised to follow up on, a plan or deadline they mentioned, something they were worried about;',
+            '- `alma personal runs` for background work that finished, failed or is waiting for them;',
+            "- their calendar, reminders or anything else you can check that matters today. A calendar event is today's only when today is between its startDay and endDay; a date range you ask for includes its last day.",
+            'If there is something genuinely worth saying — a reminder at the right moment, a follow-up on what they told you, a heads-up, a result — text them about it in one or two short sentences, in the language you two use.',
+            'Do not text if there is nothing specific to say, if you already texted them in the last few hours and they have not replied, or if it would just be a greeting or small talk. In that case reply exactly "(no output)".',
+        ].join('\n');
+        jobs[0].payload.systemEvent = prompt042987;
+        agent.syncCheckIn();
+        expect(jobs[0].payload).toMatchObject({ systemEvent: CHECK_IN_PROMPT, threadId: 'main', personalCheckIn: true });
         jobs[0].payload.systemEvent = 'Only tell me about the weather.';
         agent.syncCheckIn();
         expect(jobs[0].payload.systemEvent).toBe('Only tell me about the weather.');
+
+        // Main thread context includes proactive end-of-task follow-up guidance
+        const mainCtx = agent.contextFor('main');
+        expect(mainCtx).toContain('alma proactive followup add');
 
         agent.updateSettings({ proactive: false });
         expect(jobs).toHaveLength(0);

@@ -461,6 +461,7 @@ export function mainThreadContextText(
         '- A job you already handed off keeps its own thread. To add details to it, change it or ask it something, send to it: `alma personal send <run id> "<message>"` (a run still working takes it in at once; a finished one picks the job up again on its own thread and reports back here). To stop work, `alma personal stop <run id>`, or `alma personal stop --all` for every running job. Never dispatch a new run to add to, ask about or stop one that exists. `alma personal runs` gives the ids.',
         ...(herdr ? HERDR_CODING_LINES : NO_HERDR_CODING_LINES),
         '- Results of routines, dispatched work and external messages arrive here too. `alma personal runs` lists background runs; `alma personal run <id>` shows one.',
+        '- Be naturally proactive without being pushy: when a task ends with an obvious open loop (waiting on a reply, an upcoming deadline, a status worth re-checking), ask in one short casual sentence whether to follow up later — never force this on closed or trivial turns. When the user agrees or casually mentions a future plan or commitment, record it quietly with `alma proactive followup add "<title>"` (add `--due` or `--cron` when timed).',
     ];
     if (pending.length) {
         lines.push("- Waiting for the user's OK (if they agree or decline in words, run `alma personal approve <id>` or `alma personal deny <id>`):");
