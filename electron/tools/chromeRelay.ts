@@ -102,8 +102,12 @@ export const chromeRelayVisualTaskTool = tool({
 
 const chromeRelayClickAtInput = z.object({
     tabId: z.number().describe('Tab ID'),
-    x: z.number().describe('Viewport CSS X coordinate to click'),
-    y: z.number().describe('Viewport CSS Y coordinate to click'),
+    x: z.number().optional().describe('Viewport CSS X coordinate to click (optional when target is provided)'),
+    y: z.number().optional().describe('Viewport CSS Y coordinate to click (optional when target is provided)'),
+    target: z
+        .string()
+        .optional()
+        .describe('Visual description of the element to locate and click directly via fast multimodal vision (e.g. "First Name input" or "Submit button"). Skips manual screenshot + coordinate math.'),
     text: z.string().optional().describe('Optional text to type after clicking'),
     pressEnter: z.boolean().optional().default(false).describe('Press Enter after typing'),
     double: z.boolean().optional().default(false).describe('Double-click instead of single click'),
@@ -121,11 +125,13 @@ const chromeRelayClickAtOutput = z.object({
 
 export const chromeRelayClickAtTool = tool({
     description:
-        'Move the independent visual virtual cursor smoothly along a Bezier curve to viewport CSS coordinates (x, y) in a Chrome tab and click (optionally typing text and pressing Enter). Use after ChromeRelayScreenshot for fast visual interaction without DOM scraping.',
+        'Move the independent visual virtual cursor smoothly along a Bezier curve and click/type in a Chrome tab. ' +
+        'Pass either target (a short visual description — locates and clicks in ONE fast multimodal vision step without manual screenshot/code loops) or explicit viewport CSS coordinates (x, y). ' +
+        'For multi-field forms or multi-step goals, prefer ChromeRelayVisualTask which batches up to 8 cursor actions in a single vision call.',
     inputSchema: zodSchema(chromeRelayClickAtInput),
     outputSchema: zodSchema(chromeRelayClickAtOutput),
-    execute: async ({ tabId, x, y, text, pressEnter, double, label }) => {
-        return chromeRelayManager.clickAt(tabId, x, y, { text, pressEnter, double, label });
+    execute: async ({ tabId, x, y, target, text, pressEnter, double, label }) => {
+        return chromeRelayManager.clickAt(tabId, x, y, { target, text, pressEnter, double, label });
     },
 });
 

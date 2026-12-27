@@ -785,22 +785,22 @@
             "description": "The user goal to accomplish visually in their Chrome browser (e.g. \"Open https://github.com and search for alma\")"
           },
           "url": {
-            "type": "string",
-            "description": "Optional starting URL to open in a visible Alma tab"
+            "description": "Optional starting URL to open in a visible Alma tab",
+            "type": "string"
           },
           "tabId": {
-            "type": "number",
-            "description": "Optional existing Alma tab ID to reuse"
+            "description": "Optional existing Alma tab ID to reuse",
+            "type": "number"
           },
           "maxSteps": {
-            "type": "number",
             "default": 12,
-            "description": "Maximum visual steps (default 12)"
+            "description": "Maximum visual steps (default 12)",
+            "type": "number"
           },
           "fromCurrentTab": {
-            "type": "boolean",
             "default": false,
-            "description": "Clone the user current active tab into a new Alma tab to continue from it"
+            "description": "Clone the user current active tab into a new Alma tab to continue from it",
+            "type": "boolean"
           }
         },
         "required": [
@@ -812,7 +812,7 @@
     {
       "name": "ChromeRelayClickAt",
       "type": "function",
-      "description": "Move the independent visual virtual cursor smoothly along a Bezier curve to viewport CSS coordinates (x, y) in a Chrome tab and click (optionally typing text and pressing Enter). Use after ChromeRelayScreenshot for fast visual interaction without DOM scraping.",
+      "description": "Move the independent visual virtual cursor smoothly along a Bezier curve and click/type in a Chrome tab. Pass either target (a short visual description — locates and clicks in ONE fast multimodal vision step without manual screenshot/code loops) or explicit viewport CSS coordinates (x, y). For multi-field forms or multi-step goals, prefer ChromeRelayVisualTask which batches up to 8 cursor actions in a single vision call.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -822,36 +822,38 @@
             "description": "Tab ID"
           },
           "x": {
-            "type": "number",
-            "description": "Viewport CSS X coordinate to click"
+            "description": "Viewport CSS X coordinate to click (optional when target is provided)",
+            "type": "number"
           },
           "y": {
-            "type": "number",
-            "description": "Viewport CSS Y coordinate to click"
+            "description": "Viewport CSS Y coordinate to click (optional when target is provided)",
+            "type": "number"
+          },
+          "target": {
+            "description": "Visual description of the element to locate and click directly via fast multimodal vision (e.g. \"First Name input\" or \"Submit button\"). Skips manual screenshot + coordinate math.",
+            "type": "string"
           },
           "text": {
-            "type": "string",
-            "description": "Optional text to type after clicking"
+            "description": "Optional text to type after clicking",
+            "type": "string"
           },
           "pressEnter": {
-            "type": "boolean",
             "default": false,
-            "description": "Press Enter after typing"
+            "description": "Press Enter after typing",
+            "type": "boolean"
           },
           "double": {
-            "type": "boolean",
             "default": false,
-            "description": "Double-click instead of single click"
+            "description": "Double-click instead of single click",
+            "type": "boolean"
           },
           "label": {
-            "type": "string",
-            "description": "Short label shown beside the virtual cursor (e.g. \"点击搜索\")"
+            "description": "Short label shown beside the virtual cursor (e.g. \"点击搜索\")",
+            "type": "string"
           }
         },
         "required": [
-          "tabId",
-          "x",
-          "y"
+          "tabId"
         ],
         "additionalProperties": false
       }
@@ -859,7 +861,7 @@
     {
       "name": "ChromeRelayNavigate",
       "type": "function",
-      "description": "Open a URL in the user's own Chrome, signed in as they are, in a tab of your own behind the one they are looking at. If tabId is omitted, creates a new tab; a tab of the user's is left as it is and its page opens in a tab of yours. Open and operate pages in the sidebar browser (BrowserOpen) first, and use this when the user asks for their Chrome, the task is about a page already open there, or the sidebar browser cannot do the job (e.g. it lacks a login). Use ChromeRelayListTabs first to see available tabs.",
+      "description": "Open a URL in the user's own Chrome, signed in as they are, in a tab of your own behind the one they are looking at. If tabId is omitted, creates a new tab; a tab of the user's is left as it is and its page opens in a tab of yours. For multi-step interactive browser tasks in the user's Chrome (opening a site and searching/clicking/filling), prefer ChromeRelayVisualTask so a visible tab opens and the user watches the virtual cursor operate live.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",

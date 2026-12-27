@@ -71,6 +71,7 @@ describe('chrome-extension muse helpers', () => {
                 { op: 'click_at', x: 420, y: 180, label: '点输入框' },
                 { op: 'type', text: 'Alma' },
                 { op: 'press', key: 'Enter' },
+                { op: 'wait', ms: 500 },
             ],
         });
 

@@ -736,16 +736,17 @@ export class ChromeRelayManager {
 
     async clickAt(
         tabId: number,
-        x: number,
-        y: number,
-        opts: { text?: string; pressEnter?: boolean; double?: boolean; button?: string; label?: string } = {}
+        x?: number,
+        y?: number,
+        opts: { target?: string; text?: string; pressEnter?: boolean; double?: boolean; button?: string; label?: string } = {}
     ): Promise<{ success: boolean; x?: number; y?: number; snapped?: boolean; target?: string; error?: string }> {
         try {
             const method = opts.text !== undefined ? 'visual.type' : 'visual.click';
             return await this.sendRequest(method, {
                 tabId,
-                x,
-                y,
+                ...(x !== undefined ? { x } : {}),
+                ...(y !== undefined ? { y } : {}),
+                ...(opts.target ? { target: opts.target } : {}),
                 ...(opts.text !== undefined ? { text: opts.text } : {}),
                 ...(opts.pressEnter ? { pressEnter: true } : {}),
                 ...(opts.double ? { double: true } : {}),

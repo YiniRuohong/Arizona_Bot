@@ -6987,6 +6987,8 @@ export class APIServer {
                 const result = await generateText({
                     model,
                     system,
+                    temperature: 0,
+                    maxOutputTokens: 512,
                     abortSignal: AbortSignal.any([request.signal, AbortSignal.timeout(45000)]),
                     maxRetries: 0,
                     messages: [{ role: 'user', content: image ? [{ type: 'text', text: prompt }, { type: 'image', image }] : prompt }],

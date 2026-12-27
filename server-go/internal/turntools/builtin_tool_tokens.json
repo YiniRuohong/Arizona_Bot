@@ -156,10 +156,22 @@
       "units": 724,
       "cjk": 0
     },
+    "ChromeRelayVisualTask": {
+      "name": "ChromeRelayVisualTask",
+      "digest": "6cc52f06d33c025d",
+      "units": 1693,
+      "cjk": 15
+    },
+    "ChromeRelayClickAt": {
+      "name": "ChromeRelayClickAt",
+      "digest": "bf5072f865d7f4e8",
+      "units": 1806,
+      "cjk": 4
+    },
     "ChromeRelayNavigate": {
       "name": "ChromeRelayNavigate",
-      "digest": "31c3ea0bc2217176",
-      "units": 1121,
+      "digest": "2c90451b4b6a814a",
+      "units": 1057,
       "cjk": 0
     },
     "ChromeRelayClick": {
@@ -267,7 +279,7 @@
     "AskUserQuestion": {
       "name": "AskUserQuestion",
       "digest": "cdeee0c951ec6cf2",
-      "units": 2377,
+      "units": 2365,
       "cjk": 0
     },
     "PresentationCreate": {
@@ -303,7 +315,7 @@
     "PresentationInspectTemplate": {
       "name": "PresentationInspectTemplate",
       "digest": "64045e8815ef2ad3",
-      "units": 1087,
+      "units": 1075,
       "cjk": 0
     },
     "PresentationExtractMaterial": {

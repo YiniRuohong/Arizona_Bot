@@ -209,8 +209,9 @@ var nativeSchemas = map[string][]nvField{
 	},
 	"ChromeRelayClickAt": {
 		{name: "tabId", kind: nvNumber},
-		{name: "x", kind: nvNumber},
-		{name: "y", kind: nvNumber},
+		nvOpt(nvField{name: "x", kind: nvNumber}),
+		nvOpt(nvField{name: "y", kind: nvNumber}),
+		nvOpt(nvStr("target")),
 		nvOpt(nvStr("text")),
 		nvDef(nvField{name: "pressEnter", kind: nvPlainBool}, false),
 		nvDef(nvField{name: "double", kind: nvPlainBool}, false),

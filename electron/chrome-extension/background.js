@@ -13,7 +13,7 @@ import { STORE } from "./build.js";
 import { cursorClick, cursorGlide, cursorState, probePoint } from "./cursor.js";
 import { click as humanClick, planCurve, type as humanType } from "./human.js";
 import { press as humanPress } from "./keys.js";
-import { focusAlmaTab, getMuseConfig, getMuseState, pauseMuseTask, resumeMuseTask, saveMuseConfig, startMuseTask, stopMuseTask } from "./muse.js";
+import { focusAlmaTab, getMuseConfig, getMuseState, pauseMuseTask, resumeMuseTask, saveMuseConfig, startMuseTask, stopMuseTask, visualGroundAndAct } from "./muse.js";
 import { silentAct, silentObserve } from "./silent.js";
 
 const VERSION = chrome.runtime.getManifest().version;
@@ -64,16 +64,21 @@ async function where() {
       if (!c || !c.token) continue;
       const at = { port: pinned ? port : c.port || port, token: c.token };
       if (at.port !== relayPort || at.token !== authToken) await chrome.storage.local.set({ relayPort: at.port, authToken: at.token }).catch(() => {});
-      return { ...at, busy: c.busy === true, browser: c.browser || "" };
+      return { ...at, busy: c.busy === true, browser: c.browser || "", reachable: true };
     } catch {}
   }
-  return { port: (pinned && relayPort) || file.port || relayPort || PORT, token: file.token || authToken || "" };
+  return { port: (pinned && relayPort) || file.port || relayPort || PORT, token: file.token || authToken || "", reachable: false };
 }
 
 async function connect() {
   if (connecting || (ws && ws.readyState <= 1)) return;
   connecting = true;
-  const { port, token, busy, browser } = await where();
+  const { port, token, busy, browser, reachable } = await where();
+  if (!reachable) {
+    connecting = false;
+    setStatus({ connected: false, port });
+    return later();
+  }
   if (busy && !take) {
     connecting = false;
     setStatus({ connected: false, port, busy, browser });
@@ -330,9 +335,23 @@ async function command(method, p) {
       need(p, "tabId");
       const tabId = Number(p.tabId);
       if (session && !(await ours(await chrome.tabs.get(tabId)))) throw new Error("That tab is the user's own: an agent works in tabs of its own.");
+      const hasCoords = Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)) && Number(p.x) >= 0 && Number(p.y) >= 0;
+      if (!hasCoords && typeof p.target === "string" && p.target.trim()) {
+        const res = await visualGroundAndAct(tabId, {
+          target: p.target.trim(),
+          text: method === "visual.type" || typeof p.text === "string" ? p.text : undefined,
+          pressEnter: p.pressEnter === true,
+          double: p.double === true,
+          button: p.button || "left",
+          label: p.label || "",
+          session: session || "visual-ground",
+        });
+        release(tabId);
+        return res;
+      }
       const x = Number(p.x);
       const y = Number(p.y);
-      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) throw new Error("Valid x and y coordinates are required.");
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) throw new Error("Valid x/y coordinates or a visual target description is required.");
       const t = await attach(tabId);
       try {
         const probe = await probePoint(tabId, Math.round(x), Math.round(y));

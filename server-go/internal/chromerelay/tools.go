@@ -203,8 +203,15 @@ func (h *Hub) visualTaskTool(ctx context.Context, in *jsonx.Object) (*jsonx.Obje
 func (h *Hub) clickAtTool(in *jsonx.Object) (*jsonx.Object, error) {
 	params := jsonx.NewObject()
 	setDef(params, "tabId", field(in, "tabId"))
-	setDef(params, "x", field(in, "x"))
-	setDef(params, "y", field(in, "y"))
+	if x := field(in, "x"); x != nil {
+		setDef(params, "x", x)
+	}
+	if y := field(in, "y"); y != nil {
+		setDef(params, "y", y)
+	}
+	if tgt := field(in, "target"); tgt != nil {
+		setDef(params, "target", tgt)
+	}
 	method := "visual.click"
 	if txt := field(in, "text"); txt != nil {
 		method = "visual.type"
