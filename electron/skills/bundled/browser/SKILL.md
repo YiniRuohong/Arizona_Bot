@@ -384,10 +384,11 @@ pinchtab action --batch '[{"kind":"fill","ref":"e1","value":"user@example.com"},
 
 Their everyday browser (Chrome, Edge or another Chromium browser with Alma's extension), signed in to the sites they are signed in to.
 
-### Autonomous Visual Cursor & Silent Tasks (Preferred for Multi-Step Goals)
+### Autonomous Visual Cursor & Silent Tasks (Preferred for User's Chrome)
 
-For multi-step goals in the user's Chrome, prefer `alma browser task`. It runs inside a background "Alma" tab group without stealing the user's physical cursor or focus:
-- **Visual Virtual Cursor mode (default)**: keeps a single persistent CDP session, captures 1:1 CSS-pixel screenshots instead of full DOM dumps, glides an isolated closed-Shadow-DOM virtual cursor along low-latency human-like Bezier curves synchronized with trusted CDP clicks/typing, and batches up to 3 consecutive micro-actions per turn.
+When the user asks to do something in **their own browser / Chrome** ("通过我浏览器..." / "用我浏览器..." / "use my Chrome"), prefer `alma browser task "<goal>"`.
+- **Visual Virtual Cursor mode (default)**: opens an Alma tab visibly in the user's Chrome (`front: true`), keeps a single persistent CDP session, captures 1:1 CSS-pixel screenshots instead of full DOM dumps, glides an isolated closed-Shadow-DOM virtual cursor along low-latency human-like Bezier curves synchronized with trusted CDP clicks/typing, and batches up to 3 consecutive micro-actions per turn — without touching the user's physical mouse.
+- **Direct single-step commands** (`alma browser open <url> --front`, `click`, `type`, `scroll`, `hover`, `drag`) also drive the same isolated virtual cursor live on screen.
 - **Strict Silent DOM mode**: available in the side panel settings when zero Chrome debugger banner is required.
 
 ```bash

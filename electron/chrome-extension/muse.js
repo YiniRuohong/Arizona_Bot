@@ -579,6 +579,7 @@ export async function startMuseTask({
   vision,
   strictSilent,
   mode,
+  front,
 }) {
   const cleanGoal = String(goal || "").trim();
   if (!cleanGoal) throw new SilentIssue("Enter a goal first.", "INVALID_REQUEST");
@@ -595,24 +596,6 @@ export async function startMuseTask({
     startUrl = cleanGoal.match(/https?:\/\/[^\s<>"'，。！？；、）】]+/i)?.[0] ?? "";
   }
 
-  // Always work strictly in the background Alma tab group (active: false) so the user is never disturbed.
-  let tab;
-  if (requestedTab !== undefined && requestedTab !== null && requestedTab !== "") {
-    const resolvedId = await tabFor(ownerSession, { tab: requestedTab });
-    tab = await chrome.tabs.get(resolvedId);
-    if (startUrl && tab.url !== startUrl) {
-      await chrome.tabs.update(tab.id, { url: startUrl });
-      await waitTabReady(tab.id).catch(() => {});
-      tab = await chrome.tabs.get(tab.id).catch(() => tab);
-    }
-  } else if (startUrl || fromCurrentTab) {
-    tab = await open(ownerSession, startUrl || "about:blank", false);
-    if (startUrl) await waitTabReady(tab.id).catch(() => {});
-  } else {
-    const existingId = await tabFor(ownerSession, {});
-    tab = await chrome.tabs.get(existingId);
-  }
-
   let effectiveMode = "visual";
   if (mode === "silent" || mode === "visual") {
     effectiveMode = mode;
@@ -624,6 +607,34 @@ export async function startMuseTask({
     effectiveMode = "silent";
   } else if (cfg.visualCursor === false) {
     effectiveMode = "silent";
+  }
+
+  // In visual virtual-cursor mode, open the Alma tab visibly in front so the
+  // user can watch the virtual cursor glide and click live (unless front=false).
+  // In strict silent mode, keep working quietly in the background.
+  const showFront = effectiveMode === "visual" ? front !== false : front === true;
+
+  let tab;
+  if (requestedTab !== undefined && requestedTab !== null && requestedTab !== "") {
+    const resolvedId = await tabFor(ownerSession, { tab: requestedTab });
+    tab = await chrome.tabs.get(resolvedId);
+    if (startUrl && tab.url !== startUrl) {
+      await chrome.tabs.update(tab.id, { url: startUrl, ...(showFront ? { active: true } : {}) });
+      await waitTabReady(tab.id).catch(() => {});
+      tab = await chrome.tabs.get(tab.id).catch(() => tab);
+    } else if (showFront) {
+      await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+    }
+  } else if (startUrl || fromCurrentTab) {
+    tab = await open(ownerSession, startUrl || "about:blank", showFront);
+    if (startUrl) await waitTabReady(tab.id).catch(() => {});
+  } else {
+    const existingId = await tabFor(ownerSession, {});
+    tab = await chrome.tabs.get(existingId);
+    if (showFront) await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+  }
+  if (showFront && tab?.windowId) {
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
   }
 
   const effectiveSilent = effectiveMode === "silent";

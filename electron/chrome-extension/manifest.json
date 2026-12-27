@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Alma Browser",
-    "version": "2.4.0",
+    "version": "2.5.0",
     "description": "Lets Alma work silently in a background tab group of its own (zero focus steal, zero debugger banner) with a Muse-style side panel and instant human takeover.",
     "minimum_chrome_version": "116",
     "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms", "scripting", "sidePanel", "notifications"],

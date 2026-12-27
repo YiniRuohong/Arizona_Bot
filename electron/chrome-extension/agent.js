@@ -11,6 +11,7 @@ import { attach, attachedTabs, capture, fault, forget, hold, read, release, rele
 import { find, take } from "./snapshot.js";
 import { press as keyPress } from "./keys.js";
 import * as human from "./human.js";
+import { cursorClick, cursorGlide, cursorState } from "./cursor.js";
 import { focusAlmaTab, formatMuseSummary, getMuseState, pauseMuseTask, resumeMuseTask, startMuseTask, stopMuseTask, waitForMuseSettled } from "./muse.js";
 
 const ACT_SNAPSHOT_MAX = 30000;
@@ -447,7 +448,15 @@ const MODS = { Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Command: 4, Cmd: 4, Shift: 
 
 async function mouse(t, x, y, opts = {}) {
   const modifiers = (opts.modifiers || []).reduce((a, m) => a | (MODS[m] || 0), 0);
-  await human.click(t, x, y, { button: BUTTONS[opts.button] || "left", double: !!opts.double, modifiers });
+  await human.click(t, x, y, {
+    button: BUTTONS[opts.button] || "left",
+    double: !!opts.double,
+    modifiers,
+    fast: true,
+    label: opts.label || "",
+    onGlide: (c) => void cursorGlide(t.tabId, c),
+    onClick: (i) => void cursorClick(t.tabId, i),
+  });
 }
 
 // opensATab is whether el is, or is in, a link that opens in a new tab
@@ -592,7 +601,7 @@ const TOOLS = {
     }
     return act(t, `Clicked ${el.ref} (${el.role} "${el.name}").`, async () => {
       const p = await point(t, el);
-      await mouse(t, p.x, p.y, how);
+      await mouse(t, p.x, p.y, { ...how, label: el.name ? `点击 ${el.name}` : "点击" });
     }, el, PRESSES.has(el.role) && !args.button && !args.double);
   },
 
@@ -602,7 +611,11 @@ const TOOLS = {
     const el = await find(t, args.ref);
     return act(t, `Hovering over ${el.ref}.`, async () => {
       const p = await point(t, el);
-      await human.move(t, p.x, p.y);
+      await human.move(t, p.x, p.y, {
+        fast: true,
+        label: el.name ? `悬停 ${el.name}` : "悬停",
+        onGlide: (c) => void cursorGlide(t.tabId, c),
+      });
     }, el);
   },
 
@@ -615,7 +628,7 @@ const TOOLS = {
       // a click on the field, its old text selected and taken out with
       // Backspace, then the keys
       const p = await point(t, el).catch(() => null);
-      if (p) await mouse(t, p.x, p.y);
+      if (p) await mouse(t, p.x, p.y, { label: el.name ? `输入 ${el.name}` : "输入" });
       const kind = await call(t, el, `function(clear) {
         const e = this;
         const edit = (x) => x && (x.isContentEditable || /^(INPUT|TEXTAREA)$/.test(x.tagName));
@@ -655,9 +668,10 @@ const TOOLS = {
         }
       })();
       async function typeIn() {
-        if (args.text) await human.type(t, args.text, { progress, newline: kind.startsWith("line ") || kind === "line" ? "" : "Shift+Enter", press: (k) => keyPress(t, k) });
+        void cursorState(t.tabId, { label: "输入中…" });
+        if (args.text) await human.type(t, args.text, { fast: true, progress, newline: kind.startsWith("line ") || kind === "line" ? "" : "Shift+Enter", press: (k) => keyPress(t, k) });
         if (args.submit) {
-          await human.rest(250, 700);
+          await human.rest(120, 260);
           await keyPress(t, "Enter");
         }
       }
@@ -732,7 +746,7 @@ const TOOLS = {
     const dx = dir === "left" ? -amount : dir === "right" ? amount : 0;
     const dy = dir === "up" ? -amount : dir === "down" ? amount : 0;
     return act(t, `Scrolled ${dir} ${amount}px.`, async () => {
-      await human.wheel(t, x, y, dx, dy);
+      await human.wheel(t, x, y, dx, dy, { fast: true, label: "滚动页面", onGlide: (c) => void cursorGlide(t.tabId, c) });
       await sleep(250);
       const [sx, sy, h, ih] = await read(t, "[scrollX, scrollY, document.documentElement.scrollHeight, innerHeight]");
       return `Scrolled ${dir} ${amount}px; the page is at ${Math.round(sy)} of ${Math.max(0, h - ih)}px down${sx ? `, ${Math.round(sx)}px across` : ""}.`;
@@ -747,7 +761,7 @@ const TOOLS = {
     return act(t, `Dragged ${a.ref} onto ${b.ref}.`, async () => {
       const p = await point(t, a);
       const q = await point(t, b);
-      await human.drag(t, p, q);
+      await human.drag(t, p, q, { fast: true, label: "拖拽", onGlide: (c) => void cursorGlide(t.tabId, c) });
     }, a);
   },
 
@@ -908,6 +922,7 @@ const TOOLS = {
       maxSteps: args.steps !== undefined ? Number(args.steps) : 12,
       fromCurrentTab: args.fromCurrent === true,
       vision: args.vision === true,
+      front: args.background !== true,
     });
     const finalState = args.async === true ? started : await waitForMuseSettled(args.waitMs);
     return { content: [text(formatMuseSummary(finalState))] };
