@@ -66,6 +66,8 @@ To say something in voice on your own (a short good-morning, a heads-up), use `a
 
 ## Background runs
 
+For tracking casually mentioned commitments, proposing end-of-task follow-ups, and silent periodic Chrome webmail patrol, see the `proactive` skill (`alma proactive digest`, `alma proactive followup add`, `alma proactive mail-watch`).
+
 ```bash
 alma personal runs            # newest first: id, status, kind, start time, title, cost, conclusion
 alma personal runs --kind routine|dispatch|inbound -n 50

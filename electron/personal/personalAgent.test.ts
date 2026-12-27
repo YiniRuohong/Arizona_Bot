@@ -949,7 +949,7 @@ describe('PersonalAgent', () => {
         expect(jobs[0].payload.systemEvent).toBe('Only tell me about the weather.');
 
         // Main thread context includes proactive end-of-task follow-up guidance
-        const mainCtx = agent.contextFor('main');
+        const mainCtx = agent.contextFor('main', '');
         expect(mainCtx).toContain('alma proactive followup add');
 
         agent.updateSettings({ proactive: false });

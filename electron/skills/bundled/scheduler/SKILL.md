@@ -98,6 +98,8 @@ When the user asks you to check several times until something happens ("check at
 
 ## Heartbeat (Periodic Awareness)
 
+For Muse-style follow-up tracking (`alma proactive followup add` / `digest`) and silent periodic Chrome webmail patrol (`alma proactive mail-watch`), see the `proactive` skill.
+
 Heartbeat is a periodic check-in where you "wake up" and look for things that need attention.
 
 ### Managing Heartbeat Config

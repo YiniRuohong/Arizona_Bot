@@ -170,18 +170,15 @@ describe('alma proactive follow-up ledger CLI', () => {
 
     it('creates a --via-agent cron job when --cron is provided and disables it on done (tolerating 404)', async () => {
         const dataDir = await makeTempDataDir();
-        const add = await runProactive(
-            ['followup', 'add', 'Check flight price', '--cron', '0 10 * * *', '--context', 'Tokyo roundtrip', '--json'],
-            {
-                dataDir,
-                answer: r => {
-                    if (r.method === 'POST' && r.path === '/api/cron/jobs') {
-                        return { body: { id: 'cron-fu-42', name: r.body.name } };
-                    }
-                    return undefined;
-                },
-            }
-        );
+        const add = await runProactive(['followup', 'add', 'Check flight price', '--cron', '0 10 * * *', '--context', 'Tokyo roundtrip', '--json'], {
+            dataDir,
+            answer: r => {
+                if (r.method === 'POST' && r.path === '/api/cron/jobs') {
+                    return { body: { id: 'cron-fu-42', name: r.body.name } };
+                }
+                return undefined;
+            },
+        });
         expect(add.code).toBe(0);
         const created = JSON.parse(add.stdout);
         expect(created.cronJobId).toBe('cron-fu-42');
@@ -267,18 +264,15 @@ describe('alma proactive mail-watch CLI', () => {
         expect(prompt1).toContain('https://mail.google.com');
 
         // Re-enable with custom URL and interval updates existing cron job (PUT, no duplicate POST)
-        const enable2 = await runProactive(
-            ['mail-watch', 'enable', '--url', 'https://outlook.live.com', '--every', '2h', '--max-items', '20', '--json'],
-            {
-                dataDir,
-                answer: r => {
-                    if (r.method === 'PUT' && r.path === '/api/cron/jobs/cron-mw-1') {
-                        return { body: { id: 'cron-mw-1', name: 'Webmail patrol' } };
-                    }
-                    return undefined;
-                },
-            }
-        );
+        const enable2 = await runProactive(['mail-watch', 'enable', '--url', 'https://outlook.live.com', '--every', '2h', '--max-items', '20', '--json'], {
+            dataDir,
+            answer: r => {
+                if (r.method === 'PUT' && r.path === '/api/cron/jobs/cron-mw-1') {
+                    return { body: { id: 'cron-mw-1', name: 'Webmail patrol' } };
+                }
+                return undefined;
+            },
+        });
         expect(enable2.code).toBe(0);
         const cfg2 = JSON.parse(enable2.stdout);
         expect(cfg2).toMatchObject({
@@ -351,10 +345,7 @@ describe('alma proactive mail-watch CLI', () => {
         expect(check2.stdout.trim()).toBe('seen');
 
         // Re-marking updates in place without duplicating
-        const mark2 = await runProactive(
-            ['mail-watch', 'seen', 'mark', 'gmail:thread-1', '--action', 'followup', '--json'],
-            { dataDir }
-        );
+        const mark2 = await runProactive(['mail-watch', 'seen', 'mark', 'gmail:thread-1', '--action', 'followup', '--json'], { dataDir });
         expect(mark2.code).toBe(0);
         const list = await runProactive(['mail-watch', 'seen', 'list', '--json'], { dataDir });
         expect(list.code).toBe(0);
