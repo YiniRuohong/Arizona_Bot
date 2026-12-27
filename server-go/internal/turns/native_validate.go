@@ -200,6 +200,22 @@ var nativeSchemas = map[string][]nvField{
 		nvOpt(nvField{name: "handoff", kind: nvObj, coerce: true, item: taskHandoffFields}),
 	},
 	// chromeRelay.ts's zod inputs.
+	"ChromeRelayVisualTask": {
+		nvStr("goal"),
+		nvOpt(nvStr("url")),
+		nvOpt(nvField{name: "tabId", kind: nvNumber}),
+		nvDef(nvField{name: "maxSteps", kind: nvNumber}, float64(12)),
+		nvDef(nvField{name: "fromCurrentTab", kind: nvPlainBool}, false),
+	},
+	"ChromeRelayClickAt": {
+		{name: "tabId", kind: nvNumber},
+		{name: "x", kind: nvNumber},
+		{name: "y", kind: nvNumber},
+		nvOpt(nvStr("text")),
+		nvDef(nvField{name: "pressEnter", kind: nvPlainBool}, false),
+		nvDef(nvField{name: "double", kind: nvPlainBool}, false),
+		nvOpt(nvStr("label")),
+	},
 	"ChromeRelayNavigate": {nvOpt(nvField{name: "tabId", kind: nvNumber}), nvStr("url")},
 	"ChromeRelayClick": {
 		{name: "tabId", kind: nvNumber},

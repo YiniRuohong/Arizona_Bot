@@ -24,7 +24,7 @@ type ChromeRelayHost interface {
 // chromeRelayKind: the ChromeRelay* tools.
 func chromeRelayKind(kind string) bool {
 	switch kind {
-	case "ChromeRelayListTabs", "ChromeRelayNavigate", "ChromeRelayClick", "ChromeRelayType", "ChromeRelayScreenshot",
+	case "ChromeRelayListTabs", "ChromeRelayVisualTask", "ChromeRelayClickAt", "ChromeRelayNavigate", "ChromeRelayClick", "ChromeRelayType", "ChromeRelayScreenshot",
 		"ChromeRelayRead", "ChromeRelayReadDom", "ChromeRelayEval", "ChromeRelayScroll", "ChromeRelayUpload",
 		"ChromeRelayBack", "ChromeRelayForward", "ChromeRelayCloseTab":
 		return true

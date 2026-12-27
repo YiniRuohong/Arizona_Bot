@@ -523,6 +523,8 @@ for (const t of [
 // go-bridge(turns): when the Go server owns the extension's socket
 // (chromeRelayManager.goMode), native_chromerelay.go runs these on its hub.
 tagNativeTool(chromeRelayListTabsTool, 'ChromeRelayListTabs');
+tagNativeTool(chromeRelayVisualTaskTool, 'ChromeRelayVisualTask');
+tagNativeTool(chromeRelayClickAtTool, 'ChromeRelayClickAt');
 tagNativeTool(chromeRelayNavigateTool, 'ChromeRelayNavigate');
 tagNativeTool(chromeRelayClickTool, 'ChromeRelayClick');
 tagNativeTool(chromeRelayTypeTool, 'ChromeRelayType');

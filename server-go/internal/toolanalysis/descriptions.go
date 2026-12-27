@@ -36,6 +36,8 @@ var descriptions = []struct{ Name, Desc, Mac string }{
 	{"BrowserEval", "Execute JavaScript in the built-in browser page context", ""},
 	{"BrowserClose", "Close the built-in browser window when done browsing", ""},
 	{"ChromeRelayListTabs", "List all open tabs in the user's real Chrome browser - use when the task is about tabs the user already has open in Chrome, the user explicitly asks for their Chrome, or the sidebar browser cannot do the job (e.g. a login it does not have)", ""},
+	{"ChromeRelayVisualTask", "PREFERRED tool when the user asks to do something in their real Chrome browser: opens a visible Alma tab and drives an independent visual virtual cursor (smooth Bezier glide, click ripple, human-like typing, low-latency vision loop) without touching the user's physical mouse", ""},
+	{"ChromeRelayClickAt", "Click (and optionally type) at viewport CSS coordinates (x, y) in a Chrome tab using the independent visual virtual cursor", ""},
 	{"ChromeRelayNavigate", "Navigate a tab in the user's Chrome browser to a URL (fallback only - opening pages belongs in the sidebar browser via BrowserOpen)", ""},
 	{"ChromeRelayClick", "Click an element in a Chrome browser tab by CSS selector", ""},
 	{"ChromeRelayType", "Type text into input fields in a Chrome browser tab", ""},

@@ -773,6 +773,90 @@
       }
     },
     {
+      "name": "ChromeRelayVisualTask",
+      "type": "function",
+      "description": "PREFERRED tool when the user asks to do something in their real Chrome browser (e.g. '用我的浏览器打开…并搜索/点击/操作'). Opens a visible Alma tab in their Chrome and autonomously drives an independent visual virtual cursor (smooth Bezier gliding, click ripples, human-like typing, 1:1 visual screenshots, batched micro-actions) without touching the user's physical mouse. Automatically pauses with phase='paused' and handoffReason if login/2FA/CAPTCHA/payment is needed.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "goal": {
+            "type": "string",
+            "description": "The user goal to accomplish visually in their Chrome browser (e.g. \"Open https://github.com and search for alma\")"
+          },
+          "url": {
+            "type": "string",
+            "description": "Optional starting URL to open in a visible Alma tab"
+          },
+          "tabId": {
+            "type": "number",
+            "description": "Optional existing Alma tab ID to reuse"
+          },
+          "maxSteps": {
+            "type": "number",
+            "default": 12,
+            "description": "Maximum visual steps (default 12)"
+          },
+          "fromCurrentTab": {
+            "type": "boolean",
+            "default": false,
+            "description": "Clone the user current active tab into a new Alma tab to continue from it"
+          }
+        },
+        "required": [
+          "goal"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ChromeRelayClickAt",
+      "type": "function",
+      "description": "Move the independent visual virtual cursor smoothly along a Bezier curve to viewport CSS coordinates (x, y) in a Chrome tab and click (optionally typing text and pressing Enter). Use after ChromeRelayScreenshot for fast visual interaction without DOM scraping.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "number",
+            "description": "Tab ID"
+          },
+          "x": {
+            "type": "number",
+            "description": "Viewport CSS X coordinate to click"
+          },
+          "y": {
+            "type": "number",
+            "description": "Viewport CSS Y coordinate to click"
+          },
+          "text": {
+            "type": "string",
+            "description": "Optional text to type after clicking"
+          },
+          "pressEnter": {
+            "type": "boolean",
+            "default": false,
+            "description": "Press Enter after typing"
+          },
+          "double": {
+            "type": "boolean",
+            "default": false,
+            "description": "Double-click instead of single click"
+          },
+          "label": {
+            "type": "string",
+            "description": "Short label shown beside the virtual cursor (e.g. \"点击搜索\")"
+          }
+        },
+        "required": [
+          "tabId",
+          "x",
+          "y"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "ChromeRelayNavigate",
       "type": "function",
       "description": "Open a URL in the user's own Chrome, signed in as they are, in a tab of your own behind the one they are looking at. If tabId is omitted, creates a new tab; a tab of the user's is left as it is and its page opens in a tab of yours. Open and operate pages in the sidebar browser (BrowserOpen) first, and use this when the user asks for their Chrome, the task is about a page already open there, or the sidebar browser cannot do the job (e.g. it lacks a login). Use ChromeRelayListTabs first to see available tabs.",

@@ -29,7 +29,7 @@ import (
 // ToolKind reports a ChromeRelay* tool RunTool runs.
 func ToolKind(name string) bool {
 	switch name {
-	case "ChromeRelayListTabs", "ChromeRelayNavigate", "ChromeRelayClick", "ChromeRelayType", "ChromeRelayScreenshot",
+	case "ChromeRelayListTabs", "ChromeRelayVisualTask", "ChromeRelayClickAt", "ChromeRelayNavigate", "ChromeRelayClick", "ChromeRelayType", "ChromeRelayScreenshot",
 		"ChromeRelayRead", "ChromeRelayReadDom", "ChromeRelayEval", "ChromeRelayScroll", "ChromeRelayUpload",
 		"ChromeRelayBack", "ChromeRelayForward", "ChromeRelayCloseTab":
 		return true
@@ -83,6 +83,10 @@ func (h *Hub) runTool(ctx context.Context, name string, in *jsonx.Object) (*json
 		o := jsonx.NewObject()
 		setDef(o, "tabs", tabs)
 		return o, nil
+	case "ChromeRelayVisualTask":
+		return h.visualTaskTool(ctx, in)
+	case "ChromeRelayClickAt":
+		return h.clickAtTool(in)
 	case "ChromeRelayNavigate":
 		return h.navigateTool(arg("tabId"), arg("url"))
 	case "ChromeRelayClick":
@@ -132,6 +136,116 @@ func (h *Hub) runTool(ctx context.Context, name string, in *jsonx.Object) (*json
 		return o, nil
 	}
 	return nil, errors.New("chromerelay: unknown tool " + name)
+}
+
+func (h *Hub) visualTaskTool(ctx context.Context, in *jsonx.Object) (*jsonx.Object, error) {
+	params := jsonx.NewObject()
+	setDef(params, "goal", field(in, "goal"))
+	if u := field(in, "url"); u != nil {
+		setDef(params, "url", u)
+	}
+	if tab := field(in, "tabId"); tab != nil {
+		setDef(params, "tabId", tab)
+	}
+	if ms := field(in, "maxSteps"); ms != nil {
+		setDef(params, "maxSteps", ms)
+	}
+	if fc := field(in, "fromCurrentTab"); fc != nil {
+		setDef(params, "fromCurrentTab", fc)
+	}
+	params.Set("mode", "visual")
+	params.Set("front", true)
+
+	started, err := h.Request("muse.start", params)
+	if err != nil {
+		return nil, err
+	}
+	cur, _ := jsonx.AsObject(started)
+	deadline := time.Now().Add(180 * time.Second)
+	for cur != nil && strictEq(cur.Val("phase"), "running") && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(900 * time.Millisecond):
+		}
+		polled, err := h.Request("muse.status", nil)
+		if err != nil {
+			return nil, err
+		}
+		cur, _ = jsonx.AsObject(polled)
+	}
+	out := jsonx.NewObject()
+	if cur == nil {
+		out.Set("phase", "error")
+		out.Set("error", "Visual task returned no state")
+		return out, nil
+	}
+	phase, _ := cur.Val("phase").(string)
+	if phase == "" {
+		phase = "error"
+	}
+	out.Set("phase", phase)
+	if phase == "running" {
+		out.Set("stillRunning", true)
+	}
+	if tid := cur.Val("tabId"); tid != nil {
+		out.Set("tab", "t"+numString(asFloat(tid)))
+	}
+	out.Set("step", numString(asFloat(cur.Val("step")))+"/"+numString(asFloatOr(cur.Val("maxSteps"), 12)))
+	for _, k := range []string{"url", "title", "action", "handoffReason", "answer", "evidence", "error"} {
+		if v, ok := cur.Val(k).(string); ok && v != "" {
+			out.Set(k, v)
+		}
+	}
+	return out, nil
+}
+
+func (h *Hub) clickAtTool(in *jsonx.Object) (*jsonx.Object, error) {
+	params := jsonx.NewObject()
+	setDef(params, "tabId", field(in, "tabId"))
+	setDef(params, "x", field(in, "x"))
+	setDef(params, "y", field(in, "y"))
+	method := "visual.click"
+	if txt := field(in, "text"); txt != nil {
+		method = "visual.type"
+		setDef(params, "text", txt)
+	}
+	if pe := field(in, "pressEnter"); pe != nil {
+		setDef(params, "pressEnter", pe)
+	}
+	if dbl := field(in, "double"); dbl != nil {
+		setDef(params, "double", dbl)
+	}
+	if lbl := field(in, "label"); lbl != nil {
+		setDef(params, "label", lbl)
+	}
+	res, err := h.Request(method, params)
+	if err != nil {
+		o := jsonx.NewObject()
+		o.Set("success", false)
+		o.Set("error", err.Error())
+		return o, nil
+	}
+	if o, ok := jsonx.AsObject(res); ok {
+		return o, nil
+	}
+	o := jsonx.NewObject()
+	o.Set("success", true)
+	return o, nil
+}
+
+func asFloat(v any) float64 {
+	if f, ok := v.(float64); ok {
+		return f
+	}
+	return 0
+}
+
+func asFloatOr(v any, def float64) float64 {
+	if f, ok := v.(float64); ok && f > 0 {
+		return f
+	}
+	return def
 }
 
 // navigateTool is ChromeRelayNavigate's execute: a new tab without a tabId

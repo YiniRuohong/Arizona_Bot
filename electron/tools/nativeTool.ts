@@ -47,6 +47,8 @@ export function tagNativeTool<T extends object>(
         | 'BrowserReadDom'
         | 'BrowserScreenshot'
         | 'ChromeRelayListTabs'
+        | 'ChromeRelayVisualTask'
+        | 'ChromeRelayClickAt'
         | 'ChromeRelayNavigate'
         | 'ChromeRelayClick'
         | 'ChromeRelayType'
@@ -118,6 +120,8 @@ const WINDOWS_NATIVE_KINDS: ReadonlySet<string> = new Set([
     'BrowserReadDom',
     'BrowserScreenshot',
     'ChromeRelayListTabs',
+    'ChromeRelayVisualTask',
+    'ChromeRelayClickAt',
     'ChromeRelayNavigate',
     'ChromeRelayClick',
     'ChromeRelayType',
