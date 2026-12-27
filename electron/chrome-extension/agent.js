@@ -11,6 +11,7 @@ import { attach, attachedTabs, capture, fault, forget, hold, read, release, rele
 import { find, take } from "./snapshot.js";
 import { press as keyPress } from "./keys.js";
 import * as human from "./human.js";
+import { focusAlmaTab, formatMuseSummary, getMuseState, pauseMuseTask, resumeMuseTask, startMuseTask, stopMuseTask, waitForMuseSettled } from "./muse.js";
 
 const ACT_SNAPSHOT_MAX = 30000;
 
@@ -894,6 +895,49 @@ const TOOLS = {
     }
     t.answer = { accept, promptText: args.promptText !== undefined ? String(args.promptText) : undefined };
     return { content: [text(`No dialog is open. The next one in t${tabId} will be ${accept ? "accepted" : "dismissed"}.`)] };
+  },
+
+  // ---- Silent Muse-style autonomous task runner (unified local Chrome entry) ----
+  async muse_task(session, args) {
+    need(args, "goal");
+    const started = await startMuseTask({
+      goal: String(args.goal),
+      url: args.url ? String(args.url) : "",
+      tabId: args.tab,
+      session,
+      maxSteps: args.steps !== undefined ? Number(args.steps) : 12,
+      fromCurrentTab: args.fromCurrent === true,
+      vision: args.vision === true,
+    });
+    const finalState = args.async === true ? started : await waitForMuseSettled(args.waitMs);
+    return { content: [text(formatMuseSummary(finalState))] };
+  },
+
+  async muse_status() {
+    const st = await getMuseState();
+    return { content: [text(formatMuseSummary(st))] };
+  },
+
+  async muse_pause(_session, args) {
+    const st = await pauseMuseTask(args.reason ? String(args.reason) : "");
+    return { content: [text(formatMuseSummary(st))] };
+  },
+
+  async muse_resume(_session, args) {
+    const resumed = await resumeMuseTask(args.note ? String(args.note) : "");
+    const finalState = args.async === true ? resumed : await waitForMuseSettled(args.waitMs);
+    return { content: [text(formatMuseSummary(finalState))] };
+  },
+
+  async muse_stop() {
+    const st = await stopMuseTask();
+    return { content: [text(formatMuseSummary(st))] };
+  },
+
+  async muse_focus() {
+    const res = await focusAlmaTab();
+    if (!res.ok) throw fault("NO_TAB", "There is no active Alma background task tab to focus.");
+    return { content: [text(`Focused Alma task tab t${res.tabId}.`)] };
   },
 };
 

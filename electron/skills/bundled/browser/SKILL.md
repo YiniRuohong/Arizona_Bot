@@ -384,6 +384,30 @@ pinchtab action --batch '[{"kind":"fill","ref":"e1","value":"user@example.com"},
 
 Their everyday browser (Chrome, Edge or another Chromium browser with Alma's extension), signed in to the sites they are signed in to.
 
+### Silent Autonomous Tasks (Preferred for Multi-Step Goals)
+
+For multi-step goals in the user's Chrome, prefer `alma browser task`. It runs inside a background "Alma" tab group using the silent DOM engine — **zero focus steal, zero cursor hijacking, and zero yellow Chrome debugger banner** (only briefly uses CDP if `--vision` is requested or a fallback coordinate click is needed, detaching immediately).
+
+```bash
+# Run a multi-step goal silently in the background Alma tab group (waits for done or HANDOFF)
+alma browser task "Find my latest order status on https://shop.example.com/orders" --steps 12
+alma browser task "Summarize the open issue" --from-current         # clones user's active tab to background
+alma browser task "Navigate the canvas board" --vision              # enable on-demand vision + click_at fallback
+
+# Check status, bring the background tab forward for takeover, or resume after human help
+alma browser task status
+alma browser task focus
+alma browser task resume "Signed in, continue checking the status"
+alma browser task pause "User wants to inspect"
+alma browser task stop
+```
+
+- **HANDOFF / Human Takeover**: When a site requires login, OTP/2FA, CAPTCHA, payment, posting, or deletion, `alma browser task` pauses automatically (`phase: "paused"`, `handoffReason: "..."`). Tell the user clearly what step is needed and which tab it is in (run `alma browser task focus` if they want it brought to the front). Never ask for passwords or codes in chat. Once the user confirms they finished, call `alma browser task resume` to finish the remaining steps.
+- **Evidence**: Completed tasks return `phase: "done"` with both `answer` and `evidence` verified against the live visible page.
+- **Still running**: If a long task returns `stillRunning: true`, check progress with `alma browser task status` rather than starting a duplicate task.
+
+### Direct Single-Step Commands
+
 **You work in tabs of your own.** They open behind the tab the user is looking at, in your own tab group ("Alma", or "Alma 2" and on beside other agents), so the user goes on using their browser undisturbed. Naming one of the user's own tabs opens its page in a tab of yours, signed in the same; theirs is left alone. Leave the tabs that `tabs` marks `~` to the agents working in them. `--front` shows a tab to the user: only when they asked to see it.
 
 ```bash

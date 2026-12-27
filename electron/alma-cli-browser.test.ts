@@ -67,6 +67,16 @@ describe('alma browser CLI', () => {
         [['eval', '123', 'document.title'], 'evaluate', { tab: '123', script: 'document.title' }],
         [['goto', '123', 'https://example.com'], 'navigate', { tab: '123', url: 'https://example.com' }],
         [['scroll', '123', 'up'], 'scroll', { tab: '123', direction: 'up' }],
+        // silent autonomous Muse tasks in the background Alma tab group
+        [['task', 'Find order status', '--url', 'https://shop.example.com', '--steps', '8', '--vision'], 'muse_task', { goal: 'Find order status', url: 'https://shop.example.com', steps: 8, vision: true }],
+        [['task', 'Summarize open page', '--from-current', '--async'], 'muse_task', { goal: 'Summarize open page', fromCurrent: true, async: true }],
+        [['task', 'Check inbox', '--tab', 't42', '--wait', '15000'], 'muse_task', { tab: 't42', goal: 'Check inbox', waitMs: 15000 }],
+        [['task', 'status'], 'muse_status', {}],
+        [['task', 'focus'], 'muse_focus', {}],
+        [['task', 'pause', 'Wait a second'], 'muse_pause', { reason: 'Wait a second' }],
+        [['task', 'resume', 'Logged in now'], 'muse_resume', { note: 'Logged in now' }],
+        [['task', 'resume', '--async'], 'muse_resume', { async: true }],
+        [['task', 'stop'], 'muse_stop', {}],
     ])('%j', async (args, tool, want) => {
         const { code, stdout, asked } = await browser(args);
         expect(code).toBe(0);

@@ -171,6 +171,14 @@ const BROWSER_HELP = `alma browser — work in the user's own Chrome (signed in 
   alma browser status                   Is the extension connected?
   alma browser setup                    Show the user how to add it, in this chat
 
+ Silent autonomous task (zero focus steal, zero debugger banner, automatic HANDOFF)
+  alma browser task <goal> [--url <url>] [--tab t123] [--from-current] [--steps 12] [--vision] [--async]
+  alma browser task status              Check progress, HANDOFF reason, or final answer
+  alma browser task focus               Bring the Alma task tab to front for human takeover
+  alma browser task resume [note]       Continue after human login/captcha/payment
+  alma browser task pause [reason]      Pause the running task for manual control
+  alma browser task stop                Stop the running task
+
  Tabs (yours open in an "Alma" tab group behind the user's; theirs are left alone)
   alma browser tabs                     List tabs: * yours now, ~ another agent's, + shown
   alma browser open [url] [--front]     New tab; --front only when the user asked to see it
@@ -202,8 +210,8 @@ const BROWSER_HELP = `alma browser — work in the user's own Chrome (signed in 
   <ref> is a ref from the latest snapshot, or a CSS selector.
   --tab t123 picks a tab for any of them; without it they go to the one you work in.`;
 
-const BROWSER_VALUE_FLAGS = ['tab', 'ref', 'max', 'gone', 'url', 'seconds', 'timeout', 'size', 'out', 'mod', 'limit'];
-const BROWSER_BOOL_FLAGS = ['front', 'interactive', 'full', 'png', 'mobile', 'double', 'right', 'middle', 'enter', 'append', 'slowly', 'errors', 'network'];
+const BROWSER_VALUE_FLAGS = ['tab', 'ref', 'max', 'gone', 'url', 'seconds', 'timeout', 'size', 'out', 'mod', 'limit', 'steps', 'wait'];
+const BROWSER_BOOL_FLAGS = ['front', 'interactive', 'full', 'png', 'mobile', 'double', 'right', 'middle', 'enter', 'append', 'slowly', 'errors', 'network', 'from-current', 'vision', 'async'];
 
 /** What an agent does about an extension that isn't there, by its code. */
 function browserMissing(code, extensionPath) {
@@ -557,6 +565,36 @@ async function browserCommand(argv) {
             tabFirst(1);
             if (!['accept', 'dismiss'].includes(pos[0])) usage('dialog accept [text] | dismiss');
             return say('dialog', { accept: pos[0] === 'accept', promptText: pos[1] });
+        case 'task': {
+            const action = pos[0];
+            if (!action) usage('task <goal> | status | focus | resume [note] | pause [reason] | stop');
+            if (action === 'status') return say('muse_status', {});
+            if (action === 'focus') return say('muse_focus', {});
+            if (action === 'stop') return say('muse_stop', {});
+            if (action === 'pause') {
+                const reason = pos.slice(1).join(' ');
+                return say('muse_pause', { ...(reason ? { reason } : {}) });
+            }
+            if (action === 'resume') {
+                const note = pos.slice(1).join(' ');
+                return say('muse_resume', {
+                    ...(note ? { note } : {}),
+                    ...(opt.async ? { async: true } : {}),
+                    ...(opt.wait !== undefined ? { waitMs: number('wait') } : {}),
+                });
+            }
+            const goal = pos.join(' ').trim();
+            if (!goal) usage('task <goal> [--url <url>] [--tab t123] [--from-current] [--steps 12] [--vision] [--async]');
+            return say('muse_task', {
+                goal,
+                ...(opt.url ? { url: opt.url } : {}),
+                ...(opt.steps !== undefined ? { steps: number('steps') } : {}),
+                ...(opt['from-current'] ? { fromCurrent: true } : {}),
+                ...(opt.vision ? { vision: true } : {}),
+                ...(opt.async ? { async: true } : {}),
+                ...(opt.wait !== undefined ? { waitMs: number('wait') } : {}),
+            });
+        }
         default:
             console.error(`Unknown browser subcommand: ${subcmd}. Run 'alma browser help' for usage.`);
             process.exit(1);

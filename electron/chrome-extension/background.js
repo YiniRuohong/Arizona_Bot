@@ -229,6 +229,24 @@ async function command(method, p) {
     case "agent.call":
       return run({ tool: p.tool, session, args: p.args });
 
+    case "muse.start":
+      return startMuseTask({ ...p, session: session || p.session || "default" });
+
+    case "muse.status":
+      return getMuseState();
+
+    case "muse.pause":
+      return pauseMuseTask(p.reason || "");
+
+    case "muse.resume":
+      return resumeMuseTask(p.note || "");
+
+    case "muse.stop":
+      return stopMuseTask();
+
+    case "muse.focus":
+      return focusAlmaTab();
+
     // Zero-infobar silent DOM operations in the background Alma tab group.
     case "silent.observe": {
       const tabId = p.tabId || (await tabFor(session || "default", {}));
