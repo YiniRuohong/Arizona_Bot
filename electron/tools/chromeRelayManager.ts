@@ -1896,7 +1896,7 @@ export class ChromeRelayManager {
     }
 
     private getBundledExtensionPath(): string {
-        if (app.isPackaged) {
+        if (app.isPackaged && process.resourcesPath) {
             return path.join(process.resourcesPath, 'chrome-extension');
         }
         // In dev mode, __dirname is out/main/ (compiled output), but source files

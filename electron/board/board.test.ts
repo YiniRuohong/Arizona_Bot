@@ -46,6 +46,9 @@ function fakeHerdr() {
             panes.push({ pane_id: id, agent: 'claude', agent_status: 'working' });
             return { pane_id: id, tab_id: `t${n}`, workspace_id: 'w1', workspace: 'alma', agent: (body.agent as string) ?? 'claude', reused: false, cwd: null };
         },
+        call: async () => null,
+        messages: async () => null,
+        sessionFile: async () => null,
         lastReply: async pane => replies.get(pane) ?? null,
         mainThread: () => 'main-thread',
         archive: async pane => {
@@ -718,10 +721,10 @@ describe('card attachments', () => {
         const pdf = svc.stageAttachment('/Users/me/Desktop/spec.pdf', Buffer.from('%PDF-1.4 …'));
         expect(pdf).toMatchObject({ name: 'spec.pdf', kind: 'file', mime: 'application/pdf' });
         const { card } = await svc.addCard(b.id, { title: 'With files', attach: [shot.id, pdf.id] });
-        expect(card.attachments.map(a => a.name)).toEqual(['image.png', 'spec.pdf']);
+        expect(card.attachments!.map(a => a.name)).toEqual(['image.png', 'spec.pdf']);
         const folder = path.join(dir, 'boards', b.id, 'attachments', card.id);
-        expect(card.attachments.map(a => a.path)).toEqual([path.join(folder, 'image.png'), path.join(folder, 'spec.pdf')]);
-        expect(fs.readFileSync(card.attachments[0].path)).toEqual(PNG);
+        expect(card.attachments!.map(a => a.path)).toEqual([path.join(folder, 'image.png'), path.join(folder, 'spec.pdf')]);
+        expect(fs.readFileSync(card.attachments![0].path)).toEqual(PNG);
         expect(fs.readdirSync(path.join(dir, 'boards', '.staging'))).toEqual([]);
         // Claimed once: a second claim is refused, and nothing was made.
         await expect(svc.addCard(b.id, { title: 'Again', attach: [shot.id] })).rejects.toThrow(/no uploaded file/);
@@ -736,7 +739,7 @@ describe('card attachments', () => {
         const a3 = svc.stageAttachment('doc.pdf', Buffer.from('%PDF'));
         const { card } = await svc.addCard(b.id, { title: 'Look', body: 'See the shots', attach: [a1.id, a2.id, a3.id], column: 'doing' });
         const task = userPart(herdr.started[0].text);
-        for (const a of card.attachments) expect(task).toContain(`\`${a.path}\``);
+        for (const a of card.attachments ?? []) expect(task).toContain(`\`${a.path}\``);
         expect(task).toMatch(/^Look\n\nSee the shots\n\nAttached files \(3\)/);
         expect(task).toContain('(image, 16 B)');
         expect(taskText(card)).toBe(task);
@@ -747,18 +750,18 @@ describe('card attachments', () => {
         const b = svc.createBoard({ name: 'B', cwd: '/tmp/x', parallel: 0 });
         const { card } = await svc.addCard(b.id, { title: 'T', attach: [svc.stageAttachment('a.png', PNG).id] });
         const more = await svc.updateCard(card.id, { attach: [svc.stageAttachment('a.png', PNG).id, svc.stageAttachment('notes.txt', Buffer.from('hi')).id] });
-        expect(more.card.attachments.map(a => a.name)).toEqual(['a.png', 'a-2.png', 'notes.txt']);
-        const first = more.card.attachments[0];
+        expect(more.card.attachments!.map(a => a.name)).toEqual(['a.png', 'a-2.png', 'notes.txt']);
+        const first = more.card.attachments![0];
         const less = await svc.updateCard(card.id, { detach: [first.id] });
-        expect(less.card.attachments.map(a => a.name)).toEqual(['a-2.png', 'notes.txt']);
+        expect(less.card.attachments!.map(a => a.name)).toEqual(['a-2.png', 'notes.txt']);
         expect(fs.existsSync(first.path)).toBe(false);
         expect(svc.card(card.id).history!.map(e => e.event)).toEqual(['created', 'attached', 'attached', 'detached']);
         // A bad id stops the whole edit before anything is removed.
-        await expect(svc.updateCard(card.id, { detach: [less.card.attachments[0].id], attach: ['a_nope00'] })).rejects.toThrow(/no uploaded file/);
+        await expect(svc.updateCard(card.id, { detach: [less.card.attachments![0].id], attach: ['a_nope00'] })).rejects.toThrow(/no uploaded file/);
         expect(svc.card(card.id).attachments).toHaveLength(2);
         const again = service();
-        expect(again.card(card.id).attachments.map(a => a.name)).toEqual(['a-2.png', 'notes.txt']);
-        expect(again.attachment(card.id, less.card.attachments[1].id).path).toBe(less.card.attachments[1].path);
+        expect(again.card(card.id).attachments!.map(a => a.name)).toEqual(['a-2.png', 'notes.txt']);
+        expect(again.attachment(card.id, less.card.attachments![1].id).path).toBe(less.card.attachments![1].path);
     });
 
     it('deleting a card or its board deletes its files; a card without any shows an empty list', async () => {
@@ -767,12 +770,12 @@ describe('card attachments', () => {
         const { card } = await svc.addCard(b.id, { title: 'T', attach: [svc.stageAttachment('a.png', PNG).id] });
         const plain = (await svc.addCard(b.id, { title: 'Plain' })).card;
         expect(plain.attachments).toEqual([]);
-        const p = card.attachments[0].path;
+        const p = card.attachments![0].path;
         svc.deleteCard(card.id);
         expect(fs.existsSync(path.dirname(p))).toBe(false);
         const c2 = (await svc.addCard(b.id, { title: 'T2', attach: [svc.stageAttachment('b.png', PNG).id] })).card;
         svc.deleteBoard(b.id);
-        expect(fs.existsSync(c2.attachments[0].path)).toBe(false);
+        expect(fs.existsSync(c2.attachments![0].path)).toBe(false);
         expect(fs.existsSync(path.join(dir, 'boards', b.id))).toBe(false);
     });
 

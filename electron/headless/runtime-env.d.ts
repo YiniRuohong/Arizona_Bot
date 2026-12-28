@@ -10,10 +10,11 @@ declare module '*?raw' {
 declare namespace NodeJS {
     interface Process {
         resourcesPath?: string;
+        defaultApp?: boolean;
     }
     interface ProcessEnv {
-        APP_ROOT: string;
-        VITE_PUBLIC: string;
+        APP_ROOT?: string;
+        VITE_PUBLIC?: string;
     }
 }
 
@@ -38,6 +39,7 @@ declare namespace Electron {
     type BrowserWindow = import('./electron-shim').BrowserWindow;
     type NativeImage = {
         isEmpty(): boolean;
+        toBitmap(): Buffer;
         toPNG(): Buffer;
         toJPEG(quality: number): Buffer;
         toDataURL(): string;

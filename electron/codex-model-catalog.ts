@@ -169,7 +169,7 @@ export function isCodexAcpCommand(acpCommand: string | null | undefined, acpArgs
     return [acpCommand, ...(acpArgs ?? [])].some(a => typeof a === 'string' && /codex-acp/i.test(a));
 }
 
-type StoredModel = { id?: unknown; capabilities?: Record<string, unknown> | null };
+type StoredModel = { id?: unknown; capabilities?: object | null };
 
 /**
  * Mark Fast and the thinking-depth levels the catalog gives a model, where
@@ -182,7 +182,7 @@ export function withCodexCatalog<T extends StoredModel>(models: readonly T[], ca
     let changed = false;
     const next = models.map(m => {
         if (!m || typeof m.id !== 'string') return m;
-        const caps = m.capabilities ?? {};
+        const caps: { acpEffortLevels?: unknown; acpFastMode?: unknown; reasoningLevels?: unknown } = m.capabilities ?? {};
         if (caps.acpEffortLevels) {
             // Re-derive reasoningLevels when an already-recorded raw list holds a newly supported level (e.g. persistent).
             if (catalog.effort.size > 0 && Array.isArray(caps.acpEffortLevels) && Array.isArray(caps.reasoningLevels)) {

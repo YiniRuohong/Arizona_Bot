@@ -52,7 +52,7 @@ var byLower = func() map[string]string {
 // chromeRelayFill is the ChromeRelay set added next to Browser tools while
 // Chrome Relay is connected.
 var chromeRelayFill = []string{
-	"ChromeRelayListTabs", "ChromeRelayVisualTask", "ChromeRelayClickAt", "ChromeRelayNavigate", "ChromeRelayClick", "ChromeRelayType",
+	"ChromeRelayVisualTask", "ChromeRelayClickAt", "ChromeRelayListTabs", "ChromeRelayNavigate", "ChromeRelayClick", "ChromeRelayType",
 	"ChromeRelayScreenshot", "ChromeRelayRead", "ChromeRelayReadDom", "ChromeRelayEval",
 	"ChromeRelayScroll", "ChromeRelayBack", "ChromeRelayForward", "ChromeRelayCloseTab",
 }

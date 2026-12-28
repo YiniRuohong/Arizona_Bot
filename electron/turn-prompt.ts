@@ -313,10 +313,10 @@ const POWERED_BY_ALMA_PROMPT =
  * The identity an ACP agent gets in place of Alma's own: the agent keeps its
  * own persona, tools and rules, and learns only where it runs (BasePromptFacts.acp).
  */
-export const ACP_IDENTITY_PROMPT = `You are running inside Alma, a desktop app: the user talks to you through Alma's chat window, which renders your replies as Markdown.
+export const ACP_IDENTITY_PROMPT = `You run in Alma desktop chat. Replies render as Markdown.
 
-LANGUAGE RULE: Reply in the same language the user writes in.
-Never expose API keys, tokens, passwords or other credentials in replies; redact them.`;
+Reply in the user's language.
+Redact all credentials, including API keys, tokens and passwords.`;
 
 /** An ACP agent's way to the user's Alma data, after the persona files. */
 export const ACP_ALMA_CLI_PROMPT =

@@ -539,8 +539,8 @@ describe('Fit to phone screen (screen-live)', () => {
         const retarget = s.updates.at(-1);
         expect(retarget).toMatchObject({ display: 77 });
         // Must NOT be crushed down to the old landscape height (716px).
-        expect(retarget.maxWidth).toBeGreaterThan(1200);
-        expect(retarget.maxHeight).toBeGreaterThan(1200);
+        expect(retarget!.maxWidth).toBeGreaterThan(1200);
+        expect(retarget!.maxHeight).toBeGreaterThan(1200);
         ws.phone({ type: 'leave' });
         ws.emit('close');
         await settle();

@@ -23,7 +23,7 @@ export interface GoMediaHost {
     hasPluginProvider: (providerId: string) => boolean;
     generateImageViaPluginProvider: (providerId: string, modelId: string, prompt: string, refs: string[], aspectRatio?: string) => Promise<string>;
     /** resolvePresentationRenderer's arguments from the process. */
-    rendererLocation: () => { resourcesPath: string; devCwd: string | undefined };
+    rendererLocation: () => { resourcesPath: string | undefined; devCwd: string | undefined };
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));

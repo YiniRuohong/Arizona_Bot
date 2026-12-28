@@ -24,6 +24,7 @@ const ask: HerdrChatItem = {
     kind: 'tool',
     tool: {
         id: 'x',
+        done: false,
         name: 'AskUserQuestion',
         input: { questions: [{ question: 'Which database?', options: [{ label: 'SQLite', description: 'local file' }, { label: 'Postgres' }] }] },
     },

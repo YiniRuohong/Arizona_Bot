@@ -24,6 +24,7 @@ vi.mock('./rendererArtifacts', async importOriginal => {
     const actual = await importOriginal<typeof import('./rendererArtifacts')>();
     return {
         ...actual,
+        systemRendererCandidates: () => [],
         // The real checksum/extraction need a 400MB release archive; what this
         // file pins is the staging dance around them.
         fileSha256: async () => actual.presentationRendererArtifact().sha256,

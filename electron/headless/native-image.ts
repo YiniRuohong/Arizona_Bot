@@ -217,6 +217,10 @@ export const nativeImage = {
             return nativeImage.createEmpty();
         }
     },
+    async createThumbnailFromPath(file: string, size: { width: number; height: number }): Promise<HeadlessImage> {
+        const image = nativeImage.createFromPath(file);
+        return image.isEmpty() ? image : image.resize(size);
+    },
     createFromPath(file: string): HeadlessImage {
         try {
             return nativeImage.createFromBuffer(fs.readFileSync(file));

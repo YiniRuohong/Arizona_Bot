@@ -61,6 +61,8 @@ class FakeHerdr {
                 if (method === 'tab.close') this.panes = this.panes.filter(p => p.tab_id !== (params as { tab_id: string }).tab_id);
                 return {};
             },
+            messages: async () => null,
+            sessionFile: async () => null,
             lastReply: async () => null,
             mainThread: () => null,
         };

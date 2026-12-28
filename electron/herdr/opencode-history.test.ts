@@ -208,9 +208,11 @@ describe('opencode history', () => {
         // Started later: its first sighting, less a little, and the same after.
         expect(starts.since('p2', 'opencode', 60_000)).toBe(58_000);
         expect(starts.since('p2', 'opencode', 90_000)).toBe(58_000);
-        // OpenCode quit and started again in the pane: a new fence.
+        // Brief detection gaps keep the fence. A prolonged absence resets it.
         expect(starts.since('p2', null, 91_000)).toBe(0);
-        expect(starts.since('p2', 'opencode', 95_000)).toBe(93_000);
+        expect(starts.since('p2', 'opencode', 95_000)).toBe(58_000);
+        expect(starts.since('p2', null, 96_000)).toBe(0);
+        expect(starts.since('p2', 'opencode', 118_000)).toBe(116_000);
     });
 
     it("sees a write that left the database's time and size as they were", () => {

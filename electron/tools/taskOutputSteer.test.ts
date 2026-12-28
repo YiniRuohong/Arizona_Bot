@@ -18,9 +18,11 @@ type Out = { status: string; output: string | null };
 const tick = () => new Promise(r => setTimeout(r, 0));
 
 function exec(input: { task_id: string; block?: boolean; timeout?: number }, threadId = 'th1', sessionId?: string): Promise<Out> {
-    return toolHooksContext.runWithContext({ threadId, messageId: 'm1', sessionId }, () =>
-        (taskOutputTool.execute as (i: unknown, o: unknown) => Promise<Out>)({ block: true, timeout: 600000, ...input }, { toolCallId: 'c1', messages: [] })
-    );
+    return toolHooksContext.runWithContext({ threadId, messageId: 'm1', sessionId }, async () => {
+        const result = await taskOutputTool.execute!({ block: true, timeout: 600000, ...input }, { toolCallId: 'c1', messages: [], context: {} });
+        if (!('status' in result)) throw new Error('Expected a single task result');
+        return result;
+    });
 }
 
 function backgroundTask() {

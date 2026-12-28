@@ -2268,7 +2268,7 @@ export class TelegramBot {
         const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
         const formData = new FormData();
         formData.append('chat_id', String(chatId));
-        formData.append('photo', new Blob([fileBuffer], { type: mimeType }), `photo${ext}`);
+        formData.append('photo', new Blob([new Uint8Array(fileBuffer)], { type: mimeType }), `photo${ext}`);
         if (caption) formData.append('caption', caption);
         const tid = messageThreadId || this.activeTopicId.get(chatId);
         if (tid) formData.append('message_thread_id', String(tid));
@@ -2287,7 +2287,7 @@ export class TelegramBot {
         const fileName = path.basename(filePath);
         const formData = new FormData();
         formData.append('chat_id', String(chatId));
-        formData.append('document', new Blob([fileBuffer]), fileName);
+        formData.append('document', new Blob([new Uint8Array(fileBuffer)]), fileName);
         if (caption) formData.append('caption', caption);
         const tid = messageThreadId || this.activeTopicId.get(chatId);
         if (tid) formData.append('message_thread_id', String(tid));
@@ -2306,7 +2306,7 @@ export class TelegramBot {
         const fileName = path.basename(filePath);
         const formData = new FormData();
         formData.append('chat_id', String(chatId));
-        formData.append('video', new Blob([fileBuffer]), fileName);
+        formData.append('video', new Blob([new Uint8Array(fileBuffer)]), fileName);
         if (caption) formData.append('caption', caption);
         formData.append('supports_streaming', 'true');
         const tid = messageThreadId || this.activeTopicId.get(chatId);
@@ -2326,7 +2326,7 @@ export class TelegramBot {
         const fileName = path.basename(filePath);
         const formData = new FormData();
         formData.append('chat_id', String(chatId));
-        formData.append('audio', new Blob([fileBuffer]), fileName);
+        formData.append('audio', new Blob([new Uint8Array(fileBuffer)]), fileName);
         if (caption) formData.append('caption', caption);
         const tid = this.activeTopicId.get(chatId);
         if (tid) formData.append('message_thread_id', String(tid));
@@ -3200,7 +3200,7 @@ Available reactions: 😂 🤣 😆 ❤️ 🥰 💕 👍 💪 🔥 💯 😢 �
             const mimeType = ext === 'mp3' ? 'audio/mpeg' : 'audio/ogg';
 
             const formData = new FormData();
-            formData.append('file', new Blob([audioBytes], { type: mimeType }), `voice.${ext}`);
+            formData.append('file', new Blob([new Uint8Array(audioBytes)], { type: mimeType }), `voice.${ext}`);
             formData.append('model', 'whisper-1');
 
             const resp = await networkFetch('https://api.openai.com/v1/audio/transcriptions', {

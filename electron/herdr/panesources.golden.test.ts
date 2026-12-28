@@ -118,6 +118,9 @@ async function runCase(c: Json, dir: string): Promise<unknown> {
     fs.mkdirSync(dataDir, { recursive: true });
     const svc = new HerdrService({ dataDir });
     const s = svc as unknown as Record<string, any>;
+    // Mirror Go's unset PermissionMode hook. Never consult local agent settings in a recorded fixture.
+    s.panePermissionMode = () => undefined;
+    s.paneHealthOf = () => ({ limit: null, disc: null, bareShell: false });
     s.hub.stop();
     let calls: unknown[] = [];
     const env: Json = withDir({ ...(c.env ?? {}) }, dir);

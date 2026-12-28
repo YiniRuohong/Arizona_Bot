@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
     createThread: vi.fn((..._args: unknown[]) => ({ id: '' })),
     goneThreads: new Set<string>(),
     settings: '{"chat":{"defaultModel":"test:model"}}',
-    getMessage: vi.fn((id: string) => ({
+    getMessage: vi.fn((id: string): { threadId: string; message: { role: string; parts: Array<{ type: string; text?: string; state?: string; input?: unknown; output?: unknown }> } } => ({
         threadId: id.replace(/^reply:/, ''),
         message: { role: 'assistant', parts: [{ type: 'text', text: 'Reminder delivered' }] },
     })),
@@ -478,7 +478,7 @@ describe('one-shot cron lifecycle', () => {
                         { type: 'text', text: '再核对一下最新日志。' },
                         { type: 'dynamic-tool', state: 'output-available', input: {}, output: 'clean' },
                         { type: 'text', text: '每日巡检结果：所有服务运行正常。' },
-                    ] as never[],
+                    ],
                 },
             });
             complete(job.id);
@@ -505,7 +505,7 @@ describe('one-shot cron lifecycle', () => {
                     { type: 'text', text: '巡检完成，发现 1 条告警。' },
                     { type: 'tool-Bash', state: 'output-available', input: {}, output: 'logged' },
                     { type: 'text', text: '   ' },
-                ] as never[],
+                ],
             },
         });
         complete(job.id);
@@ -531,7 +531,7 @@ describe('one-shot cron lifecycle', () => {
                     { type: 'text', text: '我先检查一下有没有新版本。' },
                     { type: 'tool-Bash', state: 'output-available', input: {}, output: 'none' },
                     { type: 'text', text: '(no output)' },
-                ] as never[],
+                ],
             },
         });
         complete(job.id);
@@ -600,7 +600,7 @@ describe('one-shot cron lifecycle', () => {
         const readme = { type: 'tool-widgetReadme', toolCallId: 'call-0', state: 'output-available', input: {}, output: 'guide' };
         mocks.getMessage.mockReturnValueOnce({
             threadId: info.threadId,
-            message: { role: 'assistant', parts: [readme, card, streaming, { type: 'text', text: said }] as never[] },
+            message: { role: 'assistant', parts: [readme, card, streaming, { type: 'text', text: said }] },
         });
         complete(job.id);
         await vi.advanceTimersByTimeAsync(0);
@@ -620,7 +620,7 @@ describe('one-shot cron lifecycle', () => {
         await vi.advanceTimersByTimeAsync(180_000);
         const info = service['activeIsolatedGenerations'].get(job.id)!;
         const tool = { type: 'tool-Bash', state: 'output-available', input: {}, output: 'ok' };
-        mocks.getMessage.mockReturnValueOnce({ threadId: info.threadId, message: { role: 'assistant', parts: [tool] as never[] } });
+        mocks.getMessage.mockReturnValueOnce({ threadId: info.threadId, message: { role: 'assistant', parts: [tool] } });
         complete(job.id);
         await vi.advanceTimersByTimeAsync(0);
         expect(post).not.toHaveBeenCalled();

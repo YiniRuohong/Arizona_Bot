@@ -62,6 +62,9 @@ export const app = {
                 return process.cwd();
         }
     },
+    async getFileIcon(_path: string, _options?: { size?: string }) {
+        return nativeImage.createEmpty();
+    },
     getAppPath(): string {
         return process.env.ALMA_APP_PATH || process.cwd();
     },
@@ -126,9 +129,9 @@ class BrowserWindowShim {
             removeListener() { return this; },
         },
         send(_channel: string, ..._args: unknown[]) {},
-        on(_event: string, _handler: (...args: unknown[]) => void) { return this; },
-        once(_event: string, _handler: (...args: unknown[]) => void) { return this; },
-        removeListener(_event: string, _handler: (...args: unknown[]) => void) { return this; },
+        on(_event: string, _handler: Listener) { return this; },
+        once(_event: string, _handler: Listener) { return this; },
+        removeListener(_event: string, _handler: Listener) { return this; },
         getTitle() { return ''; },
         getURL() { return ''; },
         loadURL: async () => {},
@@ -141,6 +144,14 @@ class BrowserWindowShim {
         sendInputEvent() {},
         isDestroyed() { return true; },
         isLoading() { return false; },
+        isLoadingMainFrame() { return false; },
+        setUserAgent() {},
+        setAudioMuted() {},
+        setBackgroundThrottling() {},
+        downloadURL() { throw new Error('Downloads require a web page'); },
+        printToPDF: async () => { throw new Error('Printing requires a web page'); },
+        insertCSS: async () => { throw new Error('CSS insertion requires a web page'); },
+        off() { return this; },
         stop() {},
         executeJavaScript(_code: string) {
             return Promise.reject(new Error('No web page can run in the headless server.'));
@@ -207,10 +218,10 @@ export const BrowserWindow = BrowserWindowShim as unknown as typeof BrowserWindo
 const ipcHandlers = new Map<string, Function>();
 
 export const ipcMain = {
-    handle(channel: string, handler: Function) {
+    handle(channel: string, handler: (event: unknown, ...args: any[]) => unknown) {
         ipcHandlers.set(channel, handler);
     },
-    handleOnce(channel: string, handler: Function) {
+    handleOnce(channel: string, handler: (event: unknown, ...args: any[]) => unknown) {
         ipcHandlers.set(channel, handler);
     },
     removeHandler(channel: string) {
@@ -262,6 +273,9 @@ export const keychainSafeStorage = createSafeStorage(process.env);
 // ---------------------------------------------------------------------------
 
 export const shell = {
+    readShortcutLink(_path: string): { icon?: string; target?: string } {
+        throw new Error('Shell shortcuts are unavailable on the headless server');
+    },
     async openExternal(url: string): Promise<void> {
         console.log(`[headless] openExternal: ${url}`);
     },
@@ -305,22 +319,27 @@ export const net = {
 // session
 // ---------------------------------------------------------------------------
 
+type RequestDetails = { id: number; webContentsId?: number };
 const noopWebRequest = {
     onBeforeSendHeaders(_filter: any, _handler?: any) {},
     onHeadersReceived(_filter: any, _handler?: any) {},
-    onBeforeRequest(_filter: any, _handler?: any) {},
+    onBeforeRequest(_filter: unknown, _handler?: ((details: RequestDetails, callback: (response: { cancel?: boolean }) => void) => void) | null) {},
+    onCompleted(_filter: unknown, _handler: ((details: RequestDetails) => void) | null) {},
+    onErrorOccurred(_filter: unknown, _handler: ((details: RequestDetails) => void) | null) {},
 };
 
 export const session = {
     defaultSession: {
         webRequest: noopWebRequest,
+        on(_event: string, _listener: Listener) { return this; },
+        removeListener(_event: string, _listener: Listener) { return this; },
         setProxy: async (_config: any) => {},
         resolveProxy: async (_url: string) => 'DIRECT',
         clearCache: async () => {},
         clearStorageData: async () => {},
         cookies: {
             get: async () => [],
-            set: async () => {},
+            set: async (_cookie: unknown) => {},
             remove: async () => {},
         },
     },
@@ -334,6 +353,7 @@ export const session = {
 // ---------------------------------------------------------------------------
 
 export const clipboard = {
+    has(_format: string): boolean { return false; },
     readText(): string { return ''; },
     writeText(_text: string): void {},
     readHTML(): string { return ''; },
@@ -348,10 +368,10 @@ export const clipboard = {
 // ---------------------------------------------------------------------------
 
 export const dialog = {
-    async showOpenDialog(_opts?: any): Promise<{ canceled: boolean; filePaths: string[] }> {
+    async showOpenDialog(_windowOrOptions?: unknown, _opts?: unknown): Promise<{ canceled: boolean; filePaths: string[] }> {
         return { canceled: true, filePaths: [] };
     },
-    async showSaveDialog(_opts?: any): Promise<{ canceled: boolean; filePath?: string }> {
+    async showSaveDialog(_windowOrOptions?: unknown, _opts?: unknown): Promise<{ canceled: boolean; filePath?: string }> {
         return { canceled: true };
     },
     async showMessageBox(_opts?: any): Promise<{ response: number }> {
@@ -466,6 +486,27 @@ function shimDisplays(v: unknown): Array<ShimDisplay & { primary: boolean }> | n
 const strip = ({ primary: _primary, ...d }: ShimDisplay & { primary: boolean }): ShimDisplay => d;
 
 export const screen = {
+    getCursorScreenPoint() {
+        const { x, y } = screen.getPrimaryDisplay().bounds;
+        return { x, y };
+    },
+    getDisplayNearestPoint(point: { x: number; y: number }) {
+        return screen.getDisplayMatching({ ...point, width: 1, height: 1 });
+    },
+    getDisplayMatching(rect: ShimRect) {
+        let best = screen.getPrimaryDisplay();
+        let area = 0;
+        for (const display of screen.getAllDisplays()) {
+            const b = display.bounds;
+            const width = Math.min(b.x + b.width, rect.x + rect.width) - Math.max(b.x, rect.x);
+            const height = Math.min(b.y + b.height, rect.y + rect.height) - Math.max(b.y, rect.y);
+            if (width > 0 && height > 0 && width * height > area) {
+                best = display;
+                area = width * height;
+            }
+        }
+        return best;
+    },
     getPrimaryDisplay(): any {
         if (nativeDisplays) return strip(nativeDisplays.find(d => d.primary) ?? nativeDisplays[0]);
         return { workAreaSize: { width: 1920, height: 1080 }, scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } };
@@ -657,9 +698,9 @@ export type Debugger = {
     detach(): void;
     isAttached(): boolean;
     sendCommand(method: string, commandParams?: Record<string, unknown>): Promise<unknown>;
-    on(event: string, listener: (...args: unknown[]) => void): Debugger;
-    off?(event: string, listener: (...args: unknown[]) => void): Debugger;
-    removeListener(event: string, listener: (...args: unknown[]) => void): Debugger;
+    on(event: string, listener: Listener): Debugger;
+    off?(event: string, listener: Listener): Debugger;
+    removeListener(event: string, listener: Listener): Debugger;
 };
 export type Session = typeof session.defaultSession & Record<string, unknown>;
 export type WebContents = {
@@ -668,7 +709,17 @@ export type WebContents = {
     session: Session;
     isDestroyed(): boolean;
     send(channel: string, ...args: unknown[]): void;
-    executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
+    hostWebContents?: WebContents;
+    isLoadingMainFrame(): boolean;
+    stop(): void;
+    setUserAgent(userAgent: string): void;
+    setAudioMuted(muted: boolean): void;
+    setBackgroundThrottling(enabled: boolean): void;
+    downloadURL(url: string): void;
+    printToPDF(options: { printBackground?: boolean }): Promise<Buffer>;
+    insertCSS(css: string, options?: { cssOrigin: string }): Promise<string>;
+    off(event: string, listener: Listener): WebContents;
+    executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T>;
     getURL(): string;
     getTitle(): string;
     loadURL(url: string, options?: unknown): Promise<void>;
@@ -677,10 +728,10 @@ export type WebContents = {
     goForward(): void;
     canGoBack(): boolean;
     canGoForward(): boolean;
-    capturePage(rect?: unknown): Promise<unknown>;
+    capturePage(rect?: unknown): Promise<Electron.NativeImage>;
     sendInputEvent(event: unknown): void;
-    on(event: string, listener: (...args: unknown[]) => void): WebContents;
-    once(event: string, listener: (...args: unknown[]) => void): WebContents;
-    removeListener(event: string, listener: (...args: unknown[]) => void): WebContents;
+    on(event: string, listener: Listener): WebContents;
+    once(event: string, listener: Listener): WebContents;
+    removeListener(event: string, listener: Listener): WebContents;
     [key: string]: unknown;
 };

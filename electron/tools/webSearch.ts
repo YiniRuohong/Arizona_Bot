@@ -1,5 +1,5 @@
 import { tool, zodSchema } from 'ai';
-import { BrowserWindow, net, screen, session, type Session, type WebContents } from '../headless/electron-shim';
+import { BrowserWindow, screen, session, type WebContents } from '../headless/electron-shim';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { z } from 'zod';
@@ -835,7 +835,7 @@ const XIAOHONGSHU_SERP_EXTRACTOR_SOURCE = xiaohongshuSerpExtractor.toString().re
  * Extract search results using Electron's executeJavaScript
  */
 const extractSerpResults = async (wc: WebContents, extractorSource: string): Promise<BaseResult[]> => {
-    const rawResults = await wc.executeJavaScript(`
+    const rawResults = await wc.executeJavaScript<BaseResult[]>(`
         (function() {
             const factory = new Function('return (' + ${JSON.stringify(extractorSource)} + ');');
             const extractor = factory();
@@ -858,27 +858,16 @@ const isGoogleGotoUrl = (url: string): boolean => {
 };
 
 /** Where a redirect link points, without following it; null if it does not redirect in time. */
-const redirectTarget = (url: string, ses: Session, timeoutMs = 5000): Promise<string | null> =>
-    new Promise(resolve => {
-        let settled = false;
-        const finish = (target: string | null) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            try {
-                req.abort();
-            } catch {
-                // already finished
-            }
-            resolve(target);
-        };
-        const req = net.request({ url, session: ses, redirect: 'manual' });
-        const timer = setTimeout(() => finish(null), timeoutMs);
-        req.on('redirect', (_status, _method, redirectUrl) => finish(redirectUrl));
-        req.on('response', () => finish(null));
-        req.on('error', () => finish(null));
-        req.end();
-    });
+const redirectTarget = async (url: string, timeoutMs = 5000): Promise<string | null> => {
+    try {
+        const response = await networkFetch(url, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+        await response.body?.cancel();
+        const location = response.headers.get('location');
+        return response.status >= 300 && response.status < 400 && location ? new URL(location, url).href : null;
+    } catch {
+        return null;
+    }
+};
 
 /**
  * Google result links are now opaque `/goto?url=<token>` redirects; the page
@@ -886,12 +875,12 @@ const redirectTarget = (url: string, ses: Session, timeoutMs = 5000): Promise<st
  * each, in parallel, not followed) and drop the ones that do not resolve —
  * a result the agent cannot open is worse than none.
  */
-const resolveGoogleRedirects = async (results: BaseResult[], ses: Session): Promise<BaseResult[]> => {
+const resolveGoogleRedirects = async (results: BaseResult[]): Promise<BaseResult[]> => {
     if (!results.some(r => isGoogleGotoUrl(r.url))) return results;
     const resolved = await Promise.all(
         results.map(async r => {
             if (!isGoogleGotoUrl(r.url)) return r;
-            const target = await redirectTarget(r.url, ses);
+            const target = await redirectTarget(r.url);
             return target && /^https?:/i.test(target) && !isGoogleGotoUrl(target) ? { ...r, url: target } : null;
         })
     );
@@ -1292,7 +1281,7 @@ const visitAndExtract = async (result: BaseResult, query: string): Promise<Enric
         // Inject Readability and extract article
         await window.webContents.executeJavaScript(getReadabilityBundle());
 
-        const article = await window.webContents.executeJavaScript(`
+        const article = await window.webContents.executeJavaScript<{ title: string; content: string } | null>(`
             (function() {
                 const Readability = window.Readability;
                 if (typeof Readability !== 'function') return null;
@@ -1307,7 +1296,7 @@ const visitAndExtract = async (result: BaseResult, query: string): Promise<Enric
             })()
         `);
 
-        const htmlContent = article?.content ?? (await window.webContents.executeJavaScript('document.body.innerHTML'));
+        const htmlContent = article?.content ?? (await window.webContents.executeJavaScript<string>('document.body.innerHTML'));
         return enrichFromMarkdown(result, query, htmlToMarkdown(htmlContent), article?.title);
     } catch (error) {
         return {
@@ -1324,7 +1313,7 @@ const visitAndExtract = async (result: BaseResult, query: string): Promise<Enric
  */
 const simulatePageScrolling = async (wc: WebContents): Promise<void> => {
     try {
-        const viewportHeight = await wc.executeJavaScript('window.innerHeight');
+        const viewportHeight = await wc.executeJavaScript<number>('window.innerHeight');
         const scrollIterations = 3;
         const scrollDistance = viewportHeight * 0.8;
 
@@ -1357,7 +1346,7 @@ const simulatePageScrolling = async (wc: WebContents): Promise<void> => {
  */
 const detectCaptcha = async (wc: WebContents): Promise<boolean> => {
     try {
-        return await wc.executeJavaScript(`
+        return await wc.executeJavaScript<boolean>(`
             (function() {
                 // Google reCAPTCHA indicators
                 if (document.querySelector('iframe[src*="recaptcha"]')) return true;
@@ -1548,7 +1537,7 @@ const simulateGoogleSearch = async (window: BrowserWindow, query: string): Promi
         }
 
         // Type the query into the search box and submit
-        const searchSuccess = await window.webContents.executeJavaScript(`
+        const searchSuccess = await window.webContents.executeJavaScript<boolean>(`
             new Promise((resolve) => {
                 const input = document.querySelector('textarea[name="q"], input[name="q"]');
                 if (!input) {
@@ -1697,7 +1686,7 @@ const collectSerpResults = async (
         console.log(`[WebSearch] Page loaded: "${pageTitle}" (${pageUrl})`);
 
         // Extract results
-        const results = await resolveGoogleRedirects(await extractSerpResults(searchWindow.webContents, extractorSource), searchWindow.webContents.session);
+        const results = await resolveGoogleRedirects(await extractSerpResults(searchWindow.webContents, extractorSource));
 
         // If no results, log a snippet of the page content for debugging
         if (results.length === 0) {
@@ -1707,7 +1696,7 @@ const collectSerpResults = async (
             // Reported as "the selector must have changed" — the class was in
             // fact still there, so the guess cost a round trip. These counts
             // separate the two cases in one line of the user's log.
-            const diag = await searchWindow.webContents.executeJavaScript(`(() => {
+            const diag = await searchWindow.webContents.executeJavaScript<Record<'search' | 'rso' | 'mjjyud' | 'divg' | 'h3' | 'anchors' | 'chars', number> & { preview: string }>(`(() => {
                 const q = sel => { try { return document.querySelectorAll(sel).length; } catch { return -1; } };
                 return {
                     search: q('#search'), rso: q('#rso'), mjjyud: q('#search .MjjYud'),
@@ -1866,7 +1855,7 @@ const performSearch = async (
     // For other search engines, extract full content
     // A Google /goto link that did not resolve is not visited: it would only spend
     // another redirect and read Google's "Verifying your request" page.
-    const enriched = await Promise.all(
+    const enriched: EnrichedResult[] = await Promise.all(
         filtered.map(candidate =>
             http && isGoogleGotoUrl(candidate.url) ? candidate : http ? visitAndExtractHttp(candidate, query, abortSignal) : visitAndExtract(candidate, query)
         )

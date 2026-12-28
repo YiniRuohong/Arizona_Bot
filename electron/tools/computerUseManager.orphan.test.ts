@@ -68,7 +68,7 @@ function startOrphan(sock: string, perms: { screen_recording: boolean; accessibi
 // A stand-in helper binary: like the real one it unlinks the socket and binds
 // it, answers ping with its own version, and exits on shutdown.
 function fakeHelper(pidFile: string): string {
-    return `#!${process.execPath}
+    return `#!/usr/bin/env node
 const net = require('net'), fs = require('fs');
 const sock = process.argv[process.argv.indexOf('--socket') + 1];
 try { fs.unlinkSync(sock); } catch {}

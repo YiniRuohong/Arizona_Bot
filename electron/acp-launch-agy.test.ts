@@ -19,6 +19,7 @@ describe('agy-acp launch env', () => {
 
     beforeEach(() => {
         tmp = mkdtempSync(path.join(os.tmpdir(), 'alma-agy-'));
+        vi.spyOn(os, 'homedir').mockReturnValue(tmp);
         shimDir = path.join(tmp, 'ide', 'bin');
         realDir = path.join(tmp, 'real');
         mkdirSync(shimDir, { recursive: true });
@@ -29,6 +30,7 @@ describe('agy-acp launch env', () => {
     });
 
     afterEach(() => {
+        vi.restoreAllMocks();
         rmSync(tmp, { recursive: true, force: true });
     });
 

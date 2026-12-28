@@ -72,11 +72,11 @@ async function firstAccessible(candidates: string[]): Promise<string | undefined
     return undefined;
 }
 
-function resolutionCandidates(resourcesPath: string, developmentRoot?: string): string[] {
+function resolutionCandidates(resourcesPath: string | undefined, developmentRoot?: string): string[] {
     return [
         // Kept so an installer that still bundles the runtime (and installs
         // made before v0.4.34) keeps working without a download.
-        ...packagedRendererCandidates(resourcesPath),
+        ...(resourcesPath ? packagedRendererCandidates(resourcesPath) : []),
         ...(developmentRoot ? developmentRendererCandidates(developmentRoot) : []),
         ...installedRendererCandidates(presentationRendererInstallRoot()),
         ...systemRendererCandidates(),
@@ -217,7 +217,7 @@ export interface ResolvePresentationRendererOptions {
 }
 
 export async function resolvePresentationRenderer(
-    resourcesPath: string,
+    resourcesPath: string | undefined,
     developmentRoot?: string,
     options: ResolvePresentationRendererOptions = {}
 ): Promise<string> {

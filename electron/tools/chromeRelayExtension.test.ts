@@ -173,7 +173,8 @@ describe('chrome-extension/background.js', () => {
     it('listens before anything is awaited, and connects with a token only', async () => {
         let answer!: () => void;
         const { on } = await load([], { config: new Promise<void>(r => (answer = r)) });
-        for (const e of [on.alarm, on.removed, on.detached, on.message]) expect(e.fns).toHaveLength(1);
+        expect(on.alarm.fns).toHaveLength(2); // Relay reconnect and Muse
+        for (const e of [on.removed, on.detached, on.message]) expect(e.fns).toHaveLength(1);
         expect(on.cdp.fns.length).toBeGreaterThan(0);
         // An alarm while the port and token are still being looked up.
         on.alarm.fire({ name: 'alma-reconnect' });

@@ -374,11 +374,12 @@ function readLoginShellEnv(): void {
     loginShellAsked = true;
     const names = ['XDG_CONFIG_HOME', 'HERDR_SESSION', 'HERDR_SOCKET_PATH', 'HC_SOCKET', 'HC_SESSION', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR'];
     const script = names.map(n => `printf '%s=%s\\n' ${n} "$${n}"`).join('; ');
-    // detached: no controlling terminal, so an interactive shell isn't stopped (SIGTTOU) when Alma was started in one.
+    // Keep the login shell off the controlling terminal when Alma starts in one.
+    const options = { timeout: 15_000, killSignal: 'SIGKILL', detached: true } as const;
     execFile(
         process.env.SHELL || '/bin/zsh',
         ['-ilc', `echo __ALMA_ENV__; ${script}`],
-        { timeout: 15_000, killSignal: 'SIGKILL', detached: true },
+        options,
         (err, stdout) => {
             if (err) return;
             const env: NodeJS.ProcessEnv = {};
@@ -527,6 +528,7 @@ export interface HerdrAgentAlert {
 }
 
 interface PaneSession {
+    agent_status?: string | null;
     pane_id: string;
     cwd?: string | null;
     foreground_cwd?: string | null;
@@ -893,7 +895,7 @@ export class HerdrService {
             // offline; an unknown pane is tried, and gives up after its tries.
             hold: paneId => {
                 if (!this.hub.isOnline()) return true;
-                const p = this.paneSession(paneId) as (PaneSession & { agent_status?: string }) | null;
+                const p = this.paneSession(paneId);
                 return p?.agent_status === 'working' || p?.agent_status === 'blocked';
             },
             redecorate: () => this.hub.redecorate(),
@@ -2636,7 +2638,7 @@ export class HerdrService {
         this.clearPaneHealth(paneId);
         this.hub.redecorate();
         if (entry.reason === 'manual' && !entry.text) return;
-        const pane = this.paneSession(paneId) as (PaneSession & { agent_status?: string }) | null;
+        const pane = this.paneSession(paneId);
         if (pane?.agent_status === 'working') return;
         if (entry.text) {
             void this.call('agent.prompt', { target: paneId, text: entry.text }, 15_000).catch(err => {
@@ -5880,7 +5882,8 @@ export function registerHerdrRoutes(app: Application, options: HerdrOptions): vo
             targetTabs = [b.tab.trim()];
         } else if (typeof b.pane === 'string' && b.pane.trim()) {
             const pane = b.pane.trim();
-            const snapPane = svc.hub.currentSnapshot()?.panes.find(x => x.pane_id === pane);
+            const snapshot = svc.hub.currentSnapshot() as { panes?: { pane_id: string; tab_id?: string }[] } | null;
+            const snapPane = snapshot?.panes?.find(x => x.pane_id === pane);
             if (!snapPane?.tab_id) return res.status(404).json({ error: { code: 'not_found', message: `no herdr pane ${pane}` } });
             targetTabs = [snapPane.tab_id];
         } else {

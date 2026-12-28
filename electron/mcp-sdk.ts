@@ -3,34 +3,38 @@
  * schemas (~8 MB of heap) that a server with no MCP server configured, or
  * one behind the Go server (which runs MCP itself), never touches.
  */
-export async function loadMcpSdk() {
-    sdk ??= (async () => {
-        const [client, stdio, streamableHttp, sse, types, auth, errors] = await Promise.all([
-            import('@modelcontextprotocol/sdk/client/index.js'),
-            import('@modelcontextprotocol/sdk/client/stdio.js'),
-            import('@modelcontextprotocol/sdk/client/streamableHttp.js'),
-            import('@modelcontextprotocol/sdk/client/sse.js'),
-            import('@modelcontextprotocol/sdk/types.js'),
-            import('@modelcontextprotocol/sdk/client/auth.js'),
-            import('@modelcontextprotocol/sdk/server/auth/errors.js'),
-        ]);
-        acceptDatedProtocolVersions(types.SUPPORTED_PROTOCOL_VERSIONS);
-        loaded = {
-            Client: client.Client,
-            StdioClientTransport: stdio.StdioClientTransport,
-            StreamableHTTPClientTransport: streamableHttp.StreamableHTTPClientTransport,
-            SSEClientTransport: sse.SSEClientTransport,
-            ResourceListChangedNotificationSchema: types.ResourceListChangedNotificationSchema,
-            ResourceUpdatedNotificationSchema: types.ResourceUpdatedNotificationSchema,
-            McpError: types.McpError,
-            auth: auth.auth,
-            InvalidGrantError: errors.InvalidGrantError,
-            InvalidClientError: errors.InvalidClientError,
-            ServerError: errors.ServerError,
-            OAuthError: errors.OAuthError,
-        };
-        return loaded;
-    })();
+async function importSdk() {
+    const [client, stdio, streamableHttp, sse, types, auth, errors] = await Promise.all([
+        import('@modelcontextprotocol/sdk/client/index.js'),
+        import('@modelcontextprotocol/sdk/client/stdio.js'),
+        import('@modelcontextprotocol/sdk/client/streamableHttp.js'),
+        import('@modelcontextprotocol/sdk/client/sse.js'),
+        import('@modelcontextprotocol/sdk/types.js'),
+        import('@modelcontextprotocol/sdk/client/auth.js'),
+        import('@modelcontextprotocol/sdk/server/auth/errors.js'),
+    ]);
+    acceptDatedProtocolVersions(types.SUPPORTED_PROTOCOL_VERSIONS);
+    return {
+        Client: client.Client,
+        StdioClientTransport: stdio.StdioClientTransport,
+        StreamableHTTPClientTransport: streamableHttp.StreamableHTTPClientTransport,
+        SSEClientTransport: sse.SSEClientTransport,
+        ResourceListChangedNotificationSchema: types.ResourceListChangedNotificationSchema,
+        ResourceUpdatedNotificationSchema: types.ResourceUpdatedNotificationSchema,
+        McpError: types.McpError,
+        auth: auth.auth,
+        InvalidGrantError: errors.InvalidGrantError,
+        InvalidClientError: errors.InvalidClientError,
+        ServerError: errors.ServerError,
+        OAuthError: errors.OAuthError,
+    };
+}
+
+export function loadMcpSdk(): Promise<McpSdk> {
+    sdk ??= importSdk().then(value => {
+        loaded = value;
+        return value;
+    });
     return sdk;
 }
 
@@ -53,7 +57,7 @@ export function acceptDatedProtocolVersions(list: string[]): void {
 
 const DATED_PROTOCOL_VERSION = /^\d{4}-\d{2}-\d{2}$/;
 
-export type McpSdk = Awaited<ReturnType<typeof loadMcpSdk>>;
+export type McpSdk = Awaited<ReturnType<typeof importSdk>>;
 
 let sdk: Promise<McpSdk> | undefined;
 let loaded: McpSdk | undefined;

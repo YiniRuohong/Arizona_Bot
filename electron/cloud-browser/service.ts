@@ -239,8 +239,8 @@ class Room {
             if (!this.active && !['open', 'goto', 'task'].includes(command.op)) throw new BrowserIssue('Open a cloud browser first.', 'NO_SESSION');
             const controller = new AbortController();
             this.automation = controller;
-            const goal = command.op === 'task' ? continuation ?? new GoalState(command) : undefined;
-            if (goal) this.taskResult = undefined;
+            let goal: GoalState | undefined;
+            if (command.op === 'task') this.taskResult = undefined;
             this.handoffReason = undefined;
             const signal = AbortSignal.any([request, controller.signal, AbortSignal.timeout(180000)]);
             this.changed();
@@ -258,17 +258,16 @@ class Room {
                     this.record('agent', action.op, 'ok', thumb);
                     return result;
                 };
-                if (goal) {
-                    const result = await runGoal(session, this.thread, goal, this.config.plan, execute, signal, progress => {
-                        this.taskProgress = progress;
-                        this.changed();
-                    });
-                    signal.throwIfAborted();
-                    this.taskResult = result;
-                    this.record('agent', 'task', 'verified');
-                    return result;
-                }
-                return await execute(command);
+                if (command.op !== 'task') return await execute(command);
+                goal = continuation ?? new GoalState(command);
+                const result = await runGoal(session, this.thread, goal, this.config.plan, execute, signal, progress => {
+                    this.taskProgress = progress;
+                    this.changed();
+                });
+                signal.throwIfAborted();
+                this.taskResult = result;
+                this.record('agent', 'task', 'verified');
+                return result;
             } catch (error) {
                 const issue = signal.aborted ? signal.reason : error;
                 const { code, error: message } = describeIssue(issue);

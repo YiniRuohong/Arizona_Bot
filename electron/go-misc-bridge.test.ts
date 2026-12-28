@@ -158,6 +158,10 @@ describe('POST /__alma_go/activity/memory-push', () => {
             ensure: () => {},
             hasStore: () => true,
             recorderStatus: () => null,
+            updateConfig: vi.fn(),
+            start: vi.fn(),
+            stop: vi.fn(),
+            permissions: async () => ({ screen: 'granted', accessibility: true }),
             pushMemory,
         });
         server = await new Promise(resolve => {

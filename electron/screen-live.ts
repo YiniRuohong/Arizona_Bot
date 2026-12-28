@@ -536,7 +536,7 @@ function displayInfo(displayId?: number) {
     if (phone && displayId === phone.id) return { id: phone.id, width: phone.width, height: phone.height, scale: phone.scale || 2 };
     const all = screen.getAllDisplays();
     const d = (displayId !== undefined ? all.find(x => x.id === displayId) : undefined) ?? screen.getPrimaryDisplay();
-    return { id: d.id, width: d.bounds.width, height: d.bounds.height, scale: d.scaleFactor };
+    return { id: d.id, name: d.label, width: d.bounds.width, height: d.bounds.height, scale: d.scaleFactor };
 }
 
 /** The Mac's displays for the phone's picker; the main display (menu bar) leads. */

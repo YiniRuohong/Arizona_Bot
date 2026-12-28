@@ -1576,7 +1576,7 @@ describe('PersonalAgent', () => {
                 messageText: () => '已推送到 origin/main。',
                 postNotice: (threadId, text, meta, replyTo) => {
                     if (busy) return null;
-                    posted.push({ threadId, text, meta, replyTo });
+                    posted.push({ id: 'n' + (posted.length + 1), threadId, text, meta, replyTo });
                     return `n${posted.length}`;
                 },
             });

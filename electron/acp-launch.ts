@@ -463,7 +463,7 @@ function isCommandOnPathUncached(binName: string): boolean {
  * with "Authentication required" until it is told to use its `cursor-agent
  * login` (Discord: AAA).
  */
-export function acpAuthMethodFor(acpCommand: string | undefined, configured: string | undefined): string | undefined {
+export function acpAuthMethodFor(acpCommand: string | null | undefined, configured: string | null | undefined): string | undefined {
     if (configured) return configured;
     if (acpCommand === 'cursor-agent' || acpCommand === 'agent') return 'cursor_login';
     return undefined;

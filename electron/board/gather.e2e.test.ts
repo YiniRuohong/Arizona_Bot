@@ -54,6 +54,9 @@ describe('alma board gather', () => {
                 panes.push({ pane_id: id, workspace_id: 'w1', agent: 'claude', agent_status: 'working' });
                 return { pane_id: id, tab_id: `t${n}`, workspace_id: 'w1', workspace: 'alma', agent: 'claude', reused: false, cwd: null };
             },
+            call: async () => null,
+            messages: async () => null,
+            sessionFile: async () => null,
             lastReply: async () => null,
             mainThread: () => 'main-thread',
         };

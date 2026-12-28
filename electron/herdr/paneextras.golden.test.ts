@@ -116,6 +116,9 @@ async function runCase(c: Json, dir: string): Promise<unknown> {
     if (c.sleeping !== undefined) fs.writeFileSync(path.join(shared, 'sleeping.json'), c.sleeping);
     const svc = new HerdrService({ dataDir });
     const s = svc as unknown as Record<string, any>;
+    // Mirror Go's unset PermissionMode hook. Never consult local agent settings in a recorded fixture.
+    s.panePermissionMode = () => undefined;
+    s.paneHealthOf = () => ({ limit: null, disc: null, bareShell: false });
     s.hub.stop();
     logs.length = 0;
     let calls: unknown[] = [];
@@ -144,6 +147,8 @@ async function runCase(c: Json, dir: string): Promise<unknown> {
         rec(['grokSince', id, agent ?? null]);
         return env.grokSince?.[id] ?? 0;
     };
+    s.resolveOpencodeSession = (_id: string, cwd: string, _title: string, since: number) => stub.oc(cwd, since);
+    s.resolveGrokSession = (_id: string, cwd: string, since: number) => stub.grok(cwd, since);
     stub.oc = (cwd, since) => {
         rec(['ocSession', cwd, since]);
         return env.oc?.[cwd] ?? null;
