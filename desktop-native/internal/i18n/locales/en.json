@@ -1006,6 +1006,8 @@
             "play": "Play"
         },
         "epic": {
+            "candidates": "Building two independent candidates…",
+            "voting": "Blind review · {{n}}/3 votes",
             "badge": "EPIC",
             "phase": {
                 "freeze": "Freeze",

@@ -21,6 +21,7 @@ export interface EpicAutomation {
 
 export interface EpicControl {
     role: 'planner' | 'auditor';
+    fingerprint?: string;
     revision: number;
     ref: string;
     n: number;
@@ -136,7 +137,18 @@ export interface EpicManifest {
     specHash?: string;
 }
 
+export interface EpicTrial {
+    stage: 'building' | 'voting' | 'selected';
+    sibling?: { ref: string; n: number };
+    judge?: { ref: string; n: number };
+    receipt?: string;
+    votes: { choice: string; reason: string; ref: string }[];
+    winner?: string;
+}
+
 export interface EpicAssignment {
+    revision?: number;
+    trial?: EpicTrial;
     attempt: string;
     role: 'builder' | 'reviewer';
     ref?: string;

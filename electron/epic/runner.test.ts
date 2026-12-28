@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { beginEpic, getEpicSnapshot, pauseEpic, resumeEpic, steerEpic } from './core';
-import { EpicRunner } from './runner';
+import { EpicRunner, measuredChecks } from './runner';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -126,4 +126,69 @@ it('reopens only the failed objective and its dependent work', async () => {
     await step();
     const result = await step(evidence(4));
     expect(result.milestones[0].tasks.map(t => t.status)).toEqual(['rework', 'done', 'pending']);
+});
+
+it('takes audit measurements from Bash and rejects missing command receipts', () => {
+    const result = measuredChecks(evidence(100).checks, [
+        { type: 'tool-Bash', state: 'output-available', input: { command: 'run cases' }, output: { stdout: '3\n', exitCode: 0 } },
+    ]);
+    expect(result[0].value).toBe(3);
+    expect(() => measuredChecks(evidence(100).checks, [])).toThrow('Missing Bash');
+});
+
+it.each(['majority', 'identical', 'concurrent', 'outside', 'base'])('isolates candidates, recovers votes and checks handoff: %s', async mode => {
+    const { root, read, replies } = setup();
+    const registry = mkdtempSync(join(tmpdir(), 'epic-reg-'));
+    roots.push(registry);
+    const file = join(root, 'answer');
+    writeFileSync(file, 'original');
+    const jobs: { folder?: string; brief: string; title: string }[] = [];
+    const make = () =>
+        new EpicRunner({
+            registry,
+            spawn: async request => {
+                const n = jobs.push(request);
+                return { n, ref: 'alma:' + n };
+            },
+            status: ref => (replies.has(ref) ? { state: 'done', reply: { text: replies.get(ref)! } } : { state: 'running' }),
+            publish: () => {},
+        });
+    const step = async () => make().step(read());
+    await step();
+    const input = structuredClone(plan);
+    Object.assign(input.milestones[0].tasks[0], { writes: ['answer'] });
+    replies.set('alma:1', JSON.stringify(input));
+    await step();
+    await step();
+    await step();
+    expect(read().progress.activeWorkers).toBe(2);
+    for (const i of [1, 2]) {
+        writeFileSync(join(jobs[i].folder!, 'answer'), mode === 'identical' ? 'same' : String(i));
+        replies.set('alma:' + (i + 1), 'report ' + i);
+    }
+    expect(readFileSync(file, 'utf8')).toBe('original');
+    if (mode === 'outside') {
+        writeFileSync(join(jobs[1].folder!, 'other'), 'bad');
+        await expect(step()).rejects.toThrow('Undeclared');
+        return;
+    }
+    await step();
+    if (mode !== 'identical') {
+        for (const i of [4, 5]) {
+            const judge = jobs[i - 1];
+            expect(judge.title).toContain('judge');
+            const receipt = judge.brief.match(/"receipt":"([a-f0-9]+)"/)![1];
+            replies.set('alma:' + i, JSON.stringify({ receipt, choice: mode === 'base' ? 'base' : 'B', reason: 'observed' }));
+            if (i === 5 && mode === 'concurrent') {
+                writeFileSync(file, 'user');
+                await step();
+                expect(read().milestones[0].tasks[0].status).toBe('rework');
+                expect(readFileSync(file, 'utf8')).toBe('user');
+                return;
+            }
+            await step();
+        }
+    }
+    expect(readFileSync(file, 'utf8')).toBe(mode === 'identical' ? 'same' : mode === 'base' ? 'original' : '2');
+    if (mode !== 'base') expect(jobs.at(-1)?.title).toContain('reviewer');
 });

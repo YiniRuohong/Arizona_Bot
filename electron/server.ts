@@ -10108,11 +10108,30 @@ Write it in the same language as the user's message (or the agent's reply if the
         const spawnEpic: EpicSpawn = request => {
             const parent = databaseService.getThreadById(request.lead.slice('alma:'.length));
             if (!parent) throw new Error('Epic owner thread no longer exists');
-            const projectId = parent.enableArtifacts && parent.artifactWorkspaceId ? parent.artifactWorkspaceId : parent.workspaceId;
-            return leadApi.leadSpawn({ ...request, model: parent.model, projectId });
+            const { folder, ...job } = request;
+            const projectId = folder
+                ? (databaseService.getWorkspaceByPath(folder, null) ?? databaseService.createWorkspace({ path: folder, name: 'Epic', isTemporary: true, showInList: false })).id
+                : parent.enableArtifacts && parent.artifactWorkspaceId ? parent.artifactWorkspaceId : parent.workspaceId;
+            return leadApi.leadSpawn({ ...job, model: parent.model, projectId });
         };
         this.epicRunner = new EpicRunner({
             registry: path.join(app.getPath('userData'), 'epic-runs'),
+            release: folder => {
+                const workspace = databaseService.getWorkspaceByPath(folder, null);
+                if (workspace?.isTemporary) databaseService.deleteWorkspace(workspace.id);
+            },
+            parts: ref => {
+                const child = databaseService.getThreadById(ref.slice('alma:'.length));
+                const active = child?.metadata?.activePath;
+                const parts: unknown[] = [];
+                if (!Array.isArray(active)) return parts;
+                for (const id of active.slice().reverse()) {
+                    const msg = databaseService.getMessageById(id)?.message as { role?: string; parts?: unknown[] } | undefined;
+                    if (msg?.role === 'user') break;
+                    if (msg?.role === 'assistant' && Array.isArray(msg.parts)) parts.unshift(...msg.parts);
+                }
+                return parts;
+            },
             spawn: spawnEpic,
             status: ref => {
                 const child = databaseService.getThreadById(ref.slice('alma:'.length));
@@ -28778,7 +28797,7 @@ ${memoryList}`;
             // Auto-worktrees are local-only for now: creating them would need
             // remote mkdir + dependency setup on the host. Remote threads work
             // directly in the project directory.
-            const autoWorktree = !!workspace && !!shouldCreateWorktree && isFirstMessage && !workspace.isWorktree && !workspace.remoteHostId;
+            const autoWorktree = !!workspace && !thread.metadata?.leadParentId && !!shouldCreateWorktree && isFirstMessage && !workspace.isWorktree && !workspace.remoteHostId;
             // Turn begin S3: Go makes it when it can (go-worktree.ts).
             const goWorktree =
                 autoWorktree && workspace
@@ -29165,6 +29184,7 @@ ${memoryList}`;
             const workspace = this.threadWorkspaceDir(threadId);
             const request = buildAnalysisInputText(lastUserMessageForAnalysis).replace(/^(?:\/(?:skills:)?epic\b|<epic>)/i, '').trim();
             const isChild = databaseService.getThreadById(threadId)?.metadata?.leadParentId;
+            if (!workspace && request && !isChild) epicActivationError = 'Epic requires a local workspace. Select a project and retry.';
             if (workspace && request && !isChild) {
                 try {
                     const snapshot = beginEpic(findEpicRoot(workspace) ?? workspace, threadId, lastUserMessageForAnalysis.id, request);

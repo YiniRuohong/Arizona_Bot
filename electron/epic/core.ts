@@ -1,8 +1,10 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { assignmentBrief, awaitingReview, claimableTasks, planWave } from './scheduler';
+import { assignmentBrief, claimableTasks, planWave, workerCount } from './scheduler';
+import { inventory } from './candidates';
 import type {
+    EpicAssignment,
     EpicAmendOp,
     EpicAutomation,
     EpicControl,
@@ -62,7 +64,7 @@ function specPath(rootDir: string): string {
     return path.join(epicDir(rootDir), SPEC_FILE);
 }
 
-function writeJsonAtomic(filePath: string, data: unknown): void {
+export function writeJsonAtomic(filePath: string, data: unknown): void {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
@@ -124,6 +126,7 @@ function normalizeWrites(writes?: string[]): string[] | undefined {
     return writes.map(file => {
         if (typeof file !== 'string' || !file.trim() || /[?*[\]]/.test(file)) throw new EpicError('Expected literal paths in writes');
         const rel = path.posix.normalize(file.trim().replace(/\\/g, '/')).replace(/\/$/, '');
+        if (rel.split('/').some(p => ['.git', '.alma'].includes(p.toLowerCase()))) throw new EpicError('Protected write path');
         if (!rel || /^(\/|[a-z]:|\.\.(\/|$))/i.test(rel)) throw new EpicError('writes must stay in the workspace');
         return rel;
     });
@@ -404,7 +407,7 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
     let total = 0;
     let inProgress = 0;
     let verifying = 0;
-    let waitingForReview = 0;
+
     let rework = 0;
     let escalated = 0;
     let checksPassed = 0;
@@ -431,7 +434,7 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
                 mInProgress++;
             } else if (status === 'verifying') {
                 verifying++;
-                if (awaitingReview(rt)) waitingForReview++;
+
                 mVerifying++;
             } else if (status === 'rework') {
                 rework++;
@@ -494,7 +497,7 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
         verifying,
         rework,
         escalated,
-        activeWorkers: inProgress + verifying - waitingForReview + (state.control ? 1 : 0),
+        activeWorkers: Object.values(state.tasks).reduce((n, rt) => n + workerCount(rt), 0) + (state.control ? 1 : 0),
         checksPassed,
         checksFailed,
     };
@@ -741,11 +744,18 @@ function requireActive(rootDir: string, manifest: EpicManifest, state: EpicState
     }
 }
 
-export type EpicSpawn = (request: { lead: string; title: string; brief: string; agent: 'alma'; isolated: boolean }) => Promise<{ ref: string; n: number }>;
+export type EpicSpawn = (request: {
+    lead: string;
+    title: string;
+    brief: string;
+    agent: 'alma';
+    isolated: boolean;
+    folder?: string;
+}) => Promise<{ ref: string; n: number }>;
 
 // Reserve synchronously before crossing the Lead boundary. Reload after each await:
 // a pause, amendment or a sibling submission may have landed during startup.
-export async function dispatchEpic(rootDir: string, owner: string, spawn: EpicSpawn, limit = 3) {
+export async function dispatchEpic(rootDir: string, owner: string, spawn: EpicSpawn, limit = 3, registry?: string) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 3) throw new EpicError('limit must be 1, 2 or 3');
     const { manifest: initial } = loadManifestAndState(rootDir);
     if (!owner || initial.ownerThreadId !== owner) throw new EpicError('Dispatch requires the owning thread.', 409);
@@ -763,7 +773,10 @@ export async function dispatchEpic(rootDir: string, owner: string, spawn: EpicSp
         const attempt = crypto.randomUUID();
         const brief = assignmentBrief(manifest, task, rt, specPath(rootDir), path.resolve(rootDir));
         const previous = { ...rt };
-        rt.assignment = { attempt, role };
+        const contest = registry && manifest.automation && role === 'builder' && task.writes?.length && !task.writes.includes('.');
+        if (contest && Object.values(state.tasks).reduce((n, t) => n + workerCount(t), 0) + 2 > limit) break;
+        rt.assignment = { attempt, role, revision: manifest.revision };
+        if (contest) rt.assignment.trial = { stage: 'building', votes: [] };
         rt.workerLabel = role + '-' + task.id;
         rt.updatedAt = state.updatedAt = new Date().toISOString();
         if (role === 'builder') {
@@ -774,6 +787,7 @@ export async function dispatchEpic(rootDir: string, owner: string, spawn: EpicSp
         writeJsonAtomic(statePath(rootDir), state);
         let child: { ref: string; n: number } | undefined;
         try {
+            if (contest) break; // The runner launches both copies from this durable reservation.
             child = await spawn({ lead: 'alma:' + owner, title: role + ': ' + task.title, brief, agent: 'alma', isolated: role === 'reviewer' });
         } catch (error) {
             errors.push(task.id + ': ' + String(error));
@@ -790,7 +804,7 @@ export async function dispatchEpic(rootDir: string, owner: string, spawn: EpicSp
             break;
         }
         if (child) {
-            live.assignment = { role, attempt, ref: child.ref, n: child.n };
+            live.assignment = { ...live.assignment, ref: child.ref, n: child.n };
             live.workerLabel = role + ' #' + child.n;
         } else {
             current.state.tasks[task.id] = { ...previous, priority: live.priority };
@@ -855,6 +869,22 @@ function checkAttempt(rt: EpicTaskRuntime, attempt: string | undefined, role: 'b
 
 // Fingerprint exact files only. Directory scopes reserve a subtree for scheduling,
 // but never trigger a recursive scan of the project on the server event loop.
+export function trialBrief(root: string, id: string, folder: string) {
+    const { manifest, state } = loadManifestAndState(root);
+    const task = manifest.milestones.flatMap(m => m.tasks).find(t => t.id === id)!;
+    return assignmentBrief(manifest, task, state.tasks[id], specPath(root), folder);
+}
+
+export function saveTrial(root: string, taskId: string, assignment: EpicAssignment, label: string) {
+    const { state } = loadManifestAndState(root);
+    const task = state.tasks[taskId];
+    if (task?.assignment?.attempt !== assignment.attempt) throw new EpicError('Superseded trial', 409);
+    task.assignment = assignment;
+    task.workerLabel = label;
+    task.updatedAt = state.updatedAt = new Date().toISOString();
+    writeJsonAtomic(statePath(root), state);
+}
+
 function fileEvidence(rootDir: string, task: EpicTaskDef): Record<string, string> {
     const root = fs.realpathSync(rootDir);
     const files: Record<string, string> = Object.create(null);
@@ -866,6 +896,13 @@ function fileEvidence(rootDir: string, task: EpicTaskDef): Record<string, string
         }
         const target = fs.realpathSync(file);
         if (target !== root && !target.startsWith(root + path.sep)) throw new EpicError('Write target outside workspace: ' + rel);
+        if (fs.statSync(target).isDirectory()) {
+            files[rel] = crypto
+                .createHash('sha256')
+                .update(JSON.stringify(inventory(root, [rel])))
+                .digest('hex');
+            continue;
+        }
         if (!fs.statSync(target).isFile()) continue;
         const hash = crypto.createHash('sha256');
         const chunk = Buffer.allocUnsafe(64 * 1024);
@@ -1013,10 +1050,11 @@ export function resetFailedAssignment(root: string, taskId: string, attempt: str
     const { state } = loadManifestAndState(root);
     const task = state.tasks[taskId];
     if (task?.assignment?.attempt !== attempt) return;
-    if (task.assignment.role === 'reviewer' && task.builder) {
+    if (task.assignment.role === 'reviewer' && task.builder && !/changed|revision/i.test(reason)) {
         task.assignment = task.builder;
     } else {
         task.status = 'rework';
+        task.reworkCycles++;
         task.assignment = undefined;
     }
     task.workerLabel = undefined;

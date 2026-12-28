@@ -15,6 +15,8 @@ Run complex, long-running engineering builds, migrations, or deep technical inve
 
 ## Automatic runs
 
+For explicitly scoped writes the server runs two builders in separate project copies. Equal contents skip voting. Otherwise fresh judges compare anonymous candidates with the original. Two votes select a winner, a split keeps the original and sends the findings back. Inspect .alma/epic/ballots for receipts. The auditor must run each frozen command exactly with Bash in the foreground, printing a single numeric value. The server reads the tool output and exit code directly.
+
 When the server injects <automatic_epic>, the scheduler is already running. Report the current stage, frozen numeric targets, measured values and outstanding findings. Let the server run the independent planner, builders, reviewers and final auditor. Do not execute the manual commands below. Repairs have no round limit. A paused run needs its blocker resolved and explicit resume. A successful audit is required for completion.
 
 ## Manual runs only

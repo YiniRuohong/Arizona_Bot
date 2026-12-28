@@ -32,9 +32,14 @@ export function claimableTasks(manifest: EpicManifest, state: EpicState, manual:
         });
 }
 
+export function workerCount(rt: EpicTaskRuntime): number {
+    if (rt.status === 'in_progress') return rt.assignment?.trial?.stage === 'building' ? 2 : 1;
+    return Number(rt.status === 'verifying' && !awaitingReview(rt));
+}
+
 export function planWave(manifest: EpicManifest, state: EpicState, limit = 3) {
     if (!manifest.frozenAt || state.paused || state.phase === 'completed') return [];
-    const slots = limit - Object.values(state.tasks).filter(rt => rt.status === 'in_progress' || (rt.status === 'verifying' && !awaitingReview(rt))).length;
+    const slots = limit - Object.values(state.tasks).reduce((n, rt) => n + workerCount(rt), 0);
     if (slots <= 0) return [];
     const jobs: { task: EpicTaskDef; role: EpicAssignment['role'] }[] = [];
     for (const task of manifest.milestones.flatMap(m => m.tasks)) {

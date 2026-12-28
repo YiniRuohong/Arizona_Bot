@@ -6736,6 +6736,8 @@ Environment:
             for (const m of snap.milestones || []) {
                 console.log(`\n  [${m.status}] ${m.id} · ${m.title} (${m.done}/${m.total})`);
                 for (const t of m.tasks || []) {
+                    const trial = t.assignment?.trial;
+                    if (trial && t.status === 'in_progress') console.log('    ' + t.id + ' · ' + trial.stage + ' · A/B · ' + trial.votes.length + '/3 votes');
                     const icon =
                         t.status === 'done' ? '✓' :
                         t.status === 'in_progress' ? '●' :

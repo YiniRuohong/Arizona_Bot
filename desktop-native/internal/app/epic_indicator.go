@@ -764,6 +764,15 @@ func (a *App) cvEpicSmartTicker(c *ui.Context, p *theme.Palette, ep *api.CVIndEp
 			for _, m := range ep.Milestones {
 				for _, task := range m.Tasks {
 					round = max(round, task.ReworkCycles+1)
+					if task.Status == "in_progress" && task.Assignment != nil && task.Assignment.Trial != nil {
+						trial := task.Assignment.Trial
+						switch trial.Stage {
+						case "building":
+							ss.Headline = task.ID + " · " + i18n.T("chat.epic.candidates", "Building two independent candidates…")
+						case "voting":
+							ss.Headline = task.ID + " · " + i18n.T("chat.epic.voting", "Blind review · {{n}}/3 votes", "n", strconv.Itoa(len(trial.Votes)))
+						}
+					}
 				}
 			}
 			ss.Headline = i18n.T("chat.epic.round", "Round {{n}}", "n", strconv.Itoa(round)) + " · " + ss.Headline

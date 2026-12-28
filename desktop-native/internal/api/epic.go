@@ -20,20 +20,26 @@ type CVIndEpicCheck struct {
 
 // CVIndEpicTask is one task inside an Epic milestone.
 type CVIndEpicTask struct {
-	ID              string           `json:"id"`
-	Title           string           `json:"title"`
-	Status          string           `json:"status"` // pending | ready | in_progress | verifying | rework | done | blocked | escalated
-	Deps            []string         `json:"deps"`
-	Worktree        bool             `json:"worktree"`
-	Runs            int              `json:"runs"`
-	ReworkCycles    int              `json:"reworkCycles"`
-	MaxReworkCycles int              `json:"maxReworkCycles"`
-	Priority        int              `json:"priority,omitempty"`
-	SkipReason      string           `json:"skipReason,omitempty"`
-	WorkerLabel     string           `json:"workerLabel,omitempty"`
-	LastFailure     string           `json:"lastFailure,omitempty"`
-	LastChecks      []CVIndEpicCheck `json:"lastChecks"`
-	BlockedReason   string           `json:"blockedReason,omitempty"`
+	ID              string   `json:"id"`
+	Title           string   `json:"title"`
+	Status          string   `json:"status"` // pending | ready | in_progress | verifying | rework | done | blocked | escalated
+	Deps            []string `json:"deps"`
+	Worktree        bool     `json:"worktree"`
+	Runs            int      `json:"runs"`
+	ReworkCycles    int      `json:"reworkCycles"`
+	MaxReworkCycles int      `json:"maxReworkCycles"`
+	Priority        int      `json:"priority,omitempty"`
+	SkipReason      string   `json:"skipReason,omitempty"`
+	Assignment      *struct {
+		Trial *struct {
+			Stage string                    `json:"stage"`
+			Votes []struct{ Choice string } `json:"votes"`
+		} `json:"trial"`
+	} `json:"assignment"`
+	WorkerLabel   string           `json:"workerLabel,omitempty"`
+	LastFailure   string           `json:"lastFailure,omitempty"`
+	LastChecks    []CVIndEpicCheck `json:"lastChecks"`
+	BlockedReason string           `json:"blockedReason,omitempty"`
 }
 
 // CVIndEpicMilestone is a grouped milestone inside an Epic.

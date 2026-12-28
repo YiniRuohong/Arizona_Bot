@@ -53,6 +53,10 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
                 return res.status(400).json({ error: 'Cannot resolve a workspace — pass "dir" (workspace path) or "threadId".' });
             }
             const threadId = typeof params.threadId === 'string' && params.threadId.trim() ? params.threadId.trim() : undefined;
+            if (req.method === 'POST' && /\/(init|freeze|dispatch|claim|submit|verify|converge|amend)$/.test(req.path)) {
+                const live = epic.getEpicSnapshot(rootDir);
+                if (live.automation && live.phase !== 'completed') throw new epic.EpicError('Automatic Epic owns this run. Use pause, resume or steer.', 409);
+            }
             if (options?.claimOwner) epic.claimEpicOwnership(rootDir, threadId);
             const result = await action(rootDir, threadId);
             if (options?.broadcast !== false) broadcastUpdate(rootDir, threadId);
