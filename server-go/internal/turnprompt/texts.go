@@ -24,7 +24,7 @@ const (
 	isolatedContextText = "\n\nISOLATED CONTEXT — This thread runs in isolated blind-review mode.\n- Work strictly from the prompt and materials explicitly provided in this conversation.\n- Personal memory, user profile, workspace/project background, cross-session history, and activity context are intentionally withheld.\n- Do NOT query past threads, long-term memory, personal notes, activity logs, or external knowledge bases (`alma memory`, `alma thread`, `alma activity`, `alma group`, `alma people`, `~/.config/alma/*`) to infer withheld context."
 	// acpIdentityText and acpAlmaCLIText are turn-prompt.ts ACP_IDENTITY_PROMPT
 	// and ACP_ALMA_CLI_PROMPT.
-	acpIdentityText = "You are running inside Alma, a desktop app: the user talks to you through Alma's chat window, which renders your replies as Markdown.\n\nLANGUAGE RULE: Reply in the same language the user writes in.\nNever expose API keys, tokens, passwords or other credentials in replies; redact them."
+	acpIdentityText = "You run in Alma desktop chat. Replies render as Markdown.\n\nReply in the user's language.\nRedact all credentials, including API keys, tokens and passwords."
 	acpAlmaCLIText  = "\n\nALMA CLI - The `alma` command on PATH reads the user's Alma data when a request needs it: `alma memory search \"<query>\"` (long-term memory), `alma thread search \"<query>\"` (past chats), `alma help` for the rest."
 	winHead         = "Windows.\n\nSHELL - Your Bash tool executes commands through "
 	winGitBash      = "Git Bash ("
