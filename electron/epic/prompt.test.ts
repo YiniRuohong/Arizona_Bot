@@ -2,16 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-    claimEpicTask,
-    convergeEpic,
-    freezeEpic,
-    initEpic,
-    pauseEpic,
-    steerEpic,
-    submitEpicTask,
-    verifyEpicTask,
-} from './core';
+import { claimEpicTask, convergeEpic, freezeEpic, initEpic, pauseEpic, steerEpic, submitEpicTask, verifyEpicTask } from './core';
 import { buildEpicTurnContext } from './prompt';
 import type { EpicInitInput } from './types';
 
@@ -29,12 +20,14 @@ function sampleInput(): EpicInitInput {
                     {
                         id: 'T1',
                         title: 'Worker pool',
+                        writes: ['workers'],
                         instructions: 'Implement worker pool',
                         acceptance: ['Tests pass'],
                     },
                     {
                         id: 'T2',
                         title: 'Telemetry stream',
+                        writes: ['metrics'],
                         instructions: 'Implement telemetry stream',
                         acceptance: ['Events stream'],
                     },
@@ -74,7 +67,8 @@ describe('electron/epic/prompt buildEpicTurnContext', () => {
         const waveCtx = buildEpicTurnContext({ threadId: 't1', workspaceDir: dir, userInvokedEpic: false });
         expect(waveCtx).toContain('<active_epic>');
         expect(waveCtx).toContain('Prioritize telemetry latency');
-        expect(waveCtx).toContain('PARALLEL WAVE AVAILABLE: 2 independent tasks');
+        expect(waveCtx).toContain('PARALLEL WAVE AVAILABLE: builder T1, builder T2');
+        expect(waveCtx).toContain('alma epic dispatch');
         expect(waveCtx).toContain('Keep every module lean');
 
         // Put T1 into rework and pause epic

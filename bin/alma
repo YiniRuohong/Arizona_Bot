@@ -1669,6 +1669,14 @@ Usage:
                                          alma project create <name>
                                          alma project assign $ALMA_THREAD_ID <id>
 
+  alma epic init --file <f|->          Initialize an Epic task graph
+  alma epic freeze --spec <f|->        Freeze the specification
+  alma epic dispatch [--limit 1..3]    Start compatible builders or fresh reviewers in Lead threads
+  alma epic status [--json]            Inspect active assignments and required checks
+  alma epic submit <id> --report <f|-> [--attempt id]   Record an integrated build
+  alma epic verify <id> --checks <f|-> [--attempt id]   Record review evidence
+  alma epic converge --checks <f|->    Verify final baselines and close the Epic
+
   alma plan template                   Print an example plan.json (task graph format)
   alma plan set --file <f|->           Create the workspace plan from JSON (--force to replace)
   alma plan status [--json]            Show the task graph with block statuses
@@ -6704,8 +6712,8 @@ Environment:
                 console.error(`Error: ${label} is required.`);
                 process.exit(1);
             }
-            if (val === '-') return fs.readFileSync(0, 'utf8');
-            if (fs.existsSync(val) && fs.statSync(val).isFile()) return fs.readFileSync(val, 'utf8');
+            if (val === '-') return _fs.readFileSync(0, 'utf8');
+            if (_fs.existsSync(val) && _fs.statSync(val).isFile()) return _fs.readFileSync(val, 'utf8');
             return val;
         };
         const printEpicSnapshot = snap => {
@@ -6728,7 +6736,8 @@ Environment:
                         t.status === 'rework' ? '↻' :
                         t.status === 'escalated' ? '!' : '○';
                     const extra = t.reworkCycles > 0 ? ` (rework ${t.reworkCycles}/${t.maxReworkCycles})` : '';
-                    console.log(`    ${icon} ${t.id} ${t.title} [${t.status}]${extra}`);
+                    const assigned = t.assignment ? ' ' + (t.workerLabel || 'awaiting review') + ' --attempt ' + t.assignment.attempt : '';
+                    console.log(`    ${icon} ${t.id} ${t.title} [${t.status}]${extra}${assigned}`);
                 }
             }
         };
@@ -6765,7 +6774,7 @@ Environment:
             const snap = await api('POST', '/api/epic/freeze', { ...epicCtx(), spec });
             if (wantsJson) return prettyPrint(snap);
             console.log(`🔒 Epic spec frozen (sha256: ${(snap.specHash || '').slice(0, 12)}…) — entered [build] phase.`);
-            console.log('Next: claim tasks with `alma epic claim`');
+            console.log('Next: dispatch from the owner chat with `alma epic dispatch` or claim manually with `alma epic claim`');
             return;
         }
 
@@ -6773,6 +6782,25 @@ Environment:
             const snap = await api('GET', `/api/epic?${epicQuery()}`);
             if (wantsJson) return prettyPrint(snap);
             printEpicSnapshot(snap);
+            return;
+        }
+
+        if (subcmd === 'dispatch') {
+            const limit = args.includes('--limit') ? Number(flagValue('--limit')) : 3;
+            if (!Number.isInteger(limit) || limit < 1 || limit > 3) {
+                console.error('Usage: alma epic dispatch [--limit 1..3] [--json]');
+                process.exit(1);
+            }
+            const result = await api('POST', '/api/epic/dispatch', { ...epicCtx(), limit });
+            if (wantsJson) prettyPrint(result);
+            else {
+                for (const job of result.started) {
+                    console.log(job.taskId + ' ' + job.role + ' #' + job.n + ' --attempt ' + job.attempt);
+                }
+                for (const error of result.errors) console.error(error);
+                printEpicSnapshot(result.snapshot);
+            }
+            if (result.errors.length) process.exitCode = 1;
             return;
         }
 
@@ -6804,9 +6832,13 @@ Environment:
                 console.error('Usage: alma epic submit <taskId> --report <file|text|->');
                 process.exit(1);
             }
-            const report = readContentArg(flagValue('--report') || 'Submitted', '--report');
-            const snap = await api('POST', '/api/epic/submit', { ...epicCtx(), taskId, report });
+            const report = readContentArg(flagValue('--report'), '--report');
+            const snap = await api('POST', '/api/epic/submit', { ...epicCtx(), taskId, report, attempt: flagValue('--attempt') });
             if (wantsJson) return prettyPrint(snap);
+            if (flagValue('--attempt')) {
+                console.log('Submitted ' + taskId + '. Run alma epic dispatch to assign an independent reviewer.');
+                return;
+            }
             console.log(`✅ Submitted ${taskId} — now [verifying]. Run real checks and record via \`alma epic verify ${taskId} --checks ...\`.`);
             return;
         }
@@ -6825,7 +6857,7 @@ Environment:
                 console.error(`Error: checks must be valid JSON array — ${e.message}`);
                 process.exit(1);
             }
-            const snap = await api('POST', '/api/epic/verify', { ...epicCtx(), taskId, checks });
+            const snap = await api('POST', '/api/epic/verify', { ...epicCtx(), taskId, checks, attempt: flagValue('--attempt') });
             if (wantsJson) return prettyPrint(snap);
             console.log(`🔍 Verified ${taskId} — phase [${snap.phase}], progress ${snap.progress.done}/${snap.progress.total}`);
             if (snap.smartStatus?.headline) console.log(`   ${snap.smartStatus.headline}`);
@@ -6942,7 +6974,7 @@ Environment:
             return;
         }
 
-        console.error('Usage: alma epic <template|init|freeze|status|claim|submit|verify|pause|resume|steer|amend|skip|reopen|prioritize|converge|archive|delete>');
+        console.error('Usage: alma epic <template|init|freeze|status|dispatch|claim|submit|verify|pause|resume|steer|amend|skip|reopen|prioritize|converge|archive|delete>');
         process.exit(1);
     }
 

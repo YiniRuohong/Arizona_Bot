@@ -9788,12 +9788,6 @@ export class APIServer {
         this.app.post('/api/plan/reset', this.resetPlanApi.bind(this));
         this.app.post('/api/plan/archive', this.archivePlanApi.bind(this));
 
-        // Epic — long-running 4-phase engineering orchestrator (driven by `alma epic` CLI & `/epic` skill)
-        registerEpicRoutes(this.app, {
-            resolveThreadWorkspaceDir: threadId => this.threadWorkspaceDir(threadId),
-            broadcast: (type, data) => this.broadcastThreadSync(type, data),
-        });
-
         // References (双链) — alma:// objects: search/resolve/backlinks (driven by the picker and `alma ref` CLI)
         registerProjectCardRoutes(this.app, (type, data) => this.broadcastThreadSync(type, data));
         registerProjectFolderRoutes(this.app, (type, data) => this.broadcastThreadSync(type, data));
@@ -10108,6 +10102,18 @@ Write it in the same language as the user's message (or the agent's reply if the
             leadSend: b => leads!.send(b),
             tell: (ref, text) => leads!.tellRef(ref, text),
         };
+        // Epic — long-running 4-phase engineering orchestrator (driven by `alma epic` CLI & `/epic` skill)
+        registerEpicRoutes(this.app, {
+            spawn: request => {
+                const parent = databaseService.getThreadById(request.lead.slice('alma:'.length));
+                if (!parent) throw new Error('Epic owner thread no longer exists');
+                const projectId = parent.enableArtifacts && parent.artifactWorkspaceId ? parent.artifactWorkspaceId : parent.workspaceId;
+                return leadApi.leadSpawn({ ...request, model: parent.model, projectId });
+            },
+            resolveThreadWorkspaceDir: threadId => this.threadWorkspaceDir(threadId),
+            broadcast: (type, data) => this.broadcastThreadSync(type, data),
+        });
+
         // Legion: a standing roster of agents, squads per project, operations commanded by a lead (docs/legion.md).
         const legionProject = (ws: { id: string; name: string; path: string; remoteHostId?: string | null; isTemporary?: boolean } | undefined) =>
             ws && !ws.remoteHostId && !ws.isTemporary ? { id: ws.id, name: ws.name, cwd: ws.path } : null;

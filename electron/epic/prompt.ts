@@ -19,13 +19,11 @@ function collectTasks(snap: EpicSnapshot): Array<{ milestoneId: string; task: Ep
 
 function formatTaskLine(milestoneId: string, t: EpicSnapshotTask): string {
     const prio = t.priority && t.priority > 0 ? ' [▲ prioritized]' : '';
+    const attempt = t.assignment ? ' [' + t.assignment.role + ' --attempt ' + t.assignment.attempt + ']' : '';
     const worker = t.workerLabel ? ` (@${t.workerLabel})` : '';
-    const rework =
-        t.reworkCycles > 0 && (t.status === 'rework' || t.status === 'escalated')
-            ? ` [rework ${t.reworkCycles}/${t.maxReworkCycles}]`
-            : '';
+    const rework = t.reworkCycles > 0 && (t.status === 'rework' || t.status === 'escalated') ? ` [rework ${t.reworkCycles}/${t.maxReworkCycles}]` : '';
     const fail = t.lastFailure ? ` — last failure: ${t.lastFailure}` : '';
-    return `- [${t.status.toUpperCase()}] ${milestoneId}/${t.id}: ${t.title}${prio}${worker}${rework}${fail}`;
+    return `- [${t.status.toUpperCase()}] ${milestoneId}/${t.id}: ${t.title}${prio}${worker}${attempt}${rework}${fail}`;
 }
 
 export function buildEpicTurnContext(opts: BuildEpicTurnContextOptions): string {
@@ -62,7 +60,7 @@ export function buildEpicTurnContext(opts: BuildEpicTurnContextOptions): string 
             '2. Quickly inspect only what is needed to plan, then initialize and freeze the epic BEFORE doing substantial execution:',
             '   - `alma epic init --file epic.json` (define concrete milestones, DAG dependencies, `nanoRules`, and `baselineChecks`)',
             '   - `alma epic freeze --spec spec.md` (locks scope and transitions UI from Freeze → Build)',
-            '3. Execute in strict cycles: `alma epic claim --worker <name>` → implement/investigate (fan out independent `ready` tasks in parallel with `Task` subagents and distinct `--worker` labels!) → `alma epic submit <id> --report "..."` → run real verification commands → `alma epic verify <id> --checks \'[...]\'` (must include real command, exitCode, and summary).',
+            '3. Give each task explicit workspace-relative writes. Run alma epic dispatch --limit 3. Join Lead builders, integrate and submit with --attempt, dispatch fresh reviewers, then verify with their --attempt and real check results. Repeat until converged.',
             '4. Finish with full baseline checks and `alma epic converge --checks \'[...]\' --summary "..."`.',
             archiveHint,
             '</epic_mode_activation>',
@@ -77,9 +75,7 @@ export function buildEpicTurnContext(opts: BuildEpicTurnContextOptions): string 
     const escalated = allTasks.filter(x => x.task.status === 'escalated');
     const rework = allTasks.filter(x => x.task.status === 'rework');
     const inFlight = allTasks.filter(x => x.task.status === 'in_progress' || x.task.status === 'verifying');
-    const ready = allTasks
-        .filter(x => x.task.status === 'ready')
-        .sort((a, b) => (b.task.priority ?? 0) - (a.task.priority ?? 0));
+    const ready = allTasks.filter(x => x.task.status === 'ready').sort((a, b) => (b.task.priority ?? 0) - (a.task.priority ?? 0));
 
     const lines: string[] = [
         '<active_epic>',
@@ -122,20 +118,23 @@ export function buildEpicTurnContext(opts: BuildEpicTurnContextOptions): string 
         }
     }
 
-    if (ready.length >= 2 && active.phase === 'build' && !active.paused) {
-        lines.push('');
-        lines.push(
-            `⚡ PARALLEL WAVE AVAILABLE: ${ready.length} independent tasks are ready (${ready
-                .slice(0, 5)
-                .map(r => r.task.id)
-                .join(', ')}). Claim and fan them out concurrently with distinct \`--worker <label>\` values so they execute in parallel.`
-        );
+    const wave = active.nextWave ?? [];
+    if (wave.length) {
+        const label = wave.length > 1 ? 'PARALLEL WAVE AVAILABLE' : 'NEXT ASSIGNMENT';
+        lines.push(label + ': ' + wave.map(job => job.role + ' ' + job.taskId).join(', '));
     }
 
     lines.push('');
-    lines.push(
-        'Keep the live Epic UI synchronized at every step (`alma epic claim` / `submit` / `verify` / `converge`, or `alma epic steer` / `amend` when the user adjusts scope).'
-    );
+    if (!active.paused) {
+        if (active.phase === 'freeze') lines.push('Freeze the contract with alma epic freeze --spec spec.md.');
+        else if (active.phase === 'converge') lines.push('Run baseline checks and alma epic converge --checks: ' + JSON.stringify(active.baselineChecks));
+        else
+            lines.push(
+                'Use alma epic dispatch --limit 3 for ready tasks, repairs and submitted builds awaiting independent review. Join existing children with alma lead wait before recording results.',
+                'Integrate builder output, then alma epic submit <id> --attempt <builder-attempt> --report <file>. Dispatch again. Record reviewer evidence with alma epic verify <id> --attempt <reviewer-attempt> --checks <file>. Include milestone gates when closing a milestone.',
+                'Inspect alma epic status --json for existing assignments. Use manual claim for worktree tasks. Escalated tasks require a decision.'
+            );
+    }
     lines.push('</active_epic>');
 
     return lines.join('\n');

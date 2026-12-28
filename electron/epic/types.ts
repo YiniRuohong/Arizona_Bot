@@ -1,15 +1,6 @@
 export type EpicPhase = 'freeze' | 'build' | 'verify' | 'converge' | 'completed';
 
-export type EpicTaskStatus =
-    | 'pending'
-    | 'ready'
-    | 'in_progress'
-    | 'verifying'
-    | 'rework'
-    | 'done'
-    | 'skipped'
-    | 'blocked'
-    | 'escalated';
+export type EpicTaskStatus = 'pending' | 'ready' | 'in_progress' | 'verifying' | 'rework' | 'done' | 'skipped' | 'blocked' | 'escalated';
 
 export type EpicMilestoneStatus = 'pending' | 'ready' | 'in_progress' | 'verifying' | 'done';
 
@@ -37,6 +28,7 @@ export interface EpicTaskInput {
     instructions: string;
     acceptance?: string[];
     deps?: string[];
+    writes?: string[];
     worktree?: boolean;
     maxReworkCycles?: number;
 }
@@ -63,6 +55,7 @@ export interface EpicTaskDef {
     instructions: string;
     acceptance: string[];
     deps: string[];
+    writes?: string[];
     worktree: boolean;
     maxReworkCycles: number;
 }
@@ -93,6 +86,7 @@ export type EpicAmendOp =
           instructions?: string;
           acceptance?: string[];
           deps?: string[];
+          writes?: string[];
           worktree?: boolean;
           maxReworkCycles?: number;
       }
@@ -118,13 +112,24 @@ export interface EpicManifest {
     specHash?: string;
 }
 
+export interface EpicAssignment {
+    attempt: string;
+    role: 'builder' | 'reviewer';
+    ref?: string;
+    n?: number;
+}
+
 export interface EpicTaskRuntime {
+    reportHash?: string;
+    files?: Record<string, string>;
+    builder?: EpicAssignment;
     status: EpicTaskStatus;
     runs: number;
     verifyRuns: number;
     reworkCycles: number;
     priority?: number;
     skipReason?: string;
+    assignment?: EpicAssignment;
     workerLabel?: string;
     claimedAt?: string;
     lastFailure?: string;
@@ -149,12 +154,14 @@ export interface EpicSnapshotTask {
     title: string;
     status: EpicTaskStatus;
     deps: string[];
+    writes?: string[];
     worktree: boolean;
     runs: number;
     reworkCycles: number;
     maxReworkCycles: number;
     priority: number;
     skipReason?: string;
+    assignment?: EpicAssignment;
     workerLabel?: string;
     lastFailure?: string;
     lastChecks: EpicCheckRecord[];
@@ -164,6 +171,7 @@ export interface EpicSnapshotTask {
 export interface EpicSnapshotMilestone {
     id: string;
     title: string;
+    verifyGates: EpicCheckDef[];
     status: EpicMilestoneStatus;
     deps: string[];
     done: number;
@@ -198,6 +206,7 @@ export interface EpicSnapshot {
     revision: number;
     title?: string;
     goal?: string;
+    baselineChecks?: EpicCheckDef[];
     phase: EpicPhase;
     paused: boolean;
     pauseReason?: string;
@@ -207,6 +216,7 @@ export interface EpicSnapshot {
     amendments: EpicAmendmentRecord[];
     milestones: EpicSnapshotMilestone[];
     progress: EpicProgress;
+    nextWave?: { taskId: string; role: EpicAssignment['role'] }[];
     smartStatus: EpicSmartStatus;
     lastCheck?: EpicCheckRecord & { taskId?: string };
     updatedAt?: string;

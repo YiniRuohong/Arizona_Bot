@@ -9,6 +9,7 @@ import {
     claimEpicTask,
     convergeEpic,
     deleteEpic,
+    dispatchEpic,
     findEpicRoot,
     freezeEpic,
     getEpicSnapshot,
@@ -78,6 +79,135 @@ describe('electron/epic core state machine', () => {
 
     afterEach(() => {
         fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const gate = { name: 'm1-check', command: 'pnpm test:m1', passed: true, exitCode: 0, summary: 'ok' };
+    const spawn = async () => ({ ref: 'alma:child', n: 1 });
+
+    function start(input = sampleInput()) {
+        initEpic(dir, input, { ownerThreadId: 'owner' });
+        freezeEpic(dir, '# Contract');
+    }
+
+    it('rejects cycles spanning milestone barriers and individual tasks', () => {
+        const input = sampleInput();
+        input.milestones[0].tasks[0].deps = ['T3'];
+        expect(() => initEpic(dir, input)).toThrow(/cycle/);
+        expect(getEpicSnapshot(dir).exists).toBe(false);
+    });
+
+    it('dispatches disjoint writes under the live cap and serializes overlapping paths across requests', async () => {
+        const input = sampleInput();
+        const tasks = input.milestones[0].tasks;
+        tasks[0].writes = ['src/core'];
+        tasks[1].writes = ['src/CORE/./index.ts'];
+        tasks.push({ ...tasks[0], id: 'docs', writes: ['docs'] }, { ...tasks[0], id: 'audit', writes: [] });
+        start(input);
+        const calls = await Promise.all([dispatchEpic(dir, 'owner', spawn, 2), dispatchEpic(dir, 'owner', spawn, 2)]);
+        expect(calls.flatMap(c => c.started.map(j => j.taskId))).toEqual(['T1', 'docs']);
+        expect((await dispatchEpic(dir, 'owner', spawn)).started.map(j => j.taskId)).toEqual(['audit']);
+        expect((await dispatchEpic(dir, 'owner', spawn)).started).toEqual([]);
+        expect(getEpicSnapshot(dir).progress.activeWorkers).toBe(3);
+        await expect(dispatchEpic(dir, 'owner', spawn, 4)).rejects.toThrow(/limit/);
+        await expect(dispatchEpic(dir, 'other', spawn)).rejects.toThrow(/owning/);
+    });
+
+    it('binds review to a submitted run, keeps the reviewer independent and routes feedback into the repair', async () => {
+        start();
+        const build = (await dispatchEpic(dir, 'owner', spawn)).started[0];
+        expect(build.role).toBe('builder');
+        expect(() => submitEpicTask(dir, 'T1', 'patch')).toThrow(/attempt/);
+        submitEpicTask(dir, 'T1', 'author opinion', build.attempt);
+        expect(() => verifyEpicTask(dir, 'T1', [gate], build.attempt)).toThrow(/reviewer/);
+        const review = (
+            await dispatchEpic(dir, 'owner', async req => {
+                expect(req.isolated).toBe(true);
+                expect(req.brief).not.toContain('author opinion');
+                expect(req.brief).toContain('Persists tokens safely');
+                return { ref: 'alma:review', n: 2 };
+            })
+        ).started[0];
+        expect(review.role).toBe('reviewer');
+        expect(() => verifyEpicTask(dir, 'T1', [gate], build.attempt)).toThrow(/attempt/);
+        verifyEpicTask(dir, 'T1', [{ ...gate, passed: false, exitCode: 1, summary: 'missing case' }], review.attempt);
+        const repair = (
+            await dispatchEpic(dir, 'owner', async req => {
+                expect(req.brief).toContain('missing case');
+                return { ref: 'alma:repair', n: 3 };
+            })
+        ).started[0];
+        expect(repair.taskId).toBe('T1');
+        expect(() => submitEpicTask(dir, 'T1', 'stale', build.attempt)).toThrow(/attempt/);
+        submitEpicTask(dir, 'T1', 'repair', repair.attempt);
+        const fresh = (await dispatchEpic(dir, 'owner', spawn)).started[0];
+        fs.writeFileSync(path.join(dir, '.alma/epic/reports/T1.run-2.md'), 'changed');
+        expect(() => verifyEpicTask(dir, 'T1', [gate], fresh.attempt)).toThrow(/report changed/);
+    });
+
+    it('keeps successful siblings on launch failure and restores just the failed reservation', async () => {
+        const input = sampleInput();
+        input.milestones[0].tasks[1].writes = [];
+        start(input);
+        let count = 0;
+        const result = await dispatchEpic(dir, 'owner', async () => {
+            if (++count === 2) throw new Error('unavailable');
+            return spawn();
+        });
+        expect(result.started).toHaveLength(1);
+        expect(result.errors[0]).toContain('unavailable');
+        expect(result.snapshot.milestones[0].tasks.map(t => t.status)).toEqual(['in_progress', 'ready']);
+        expect((await dispatchEpic(dir, 'owner', spawn)).started[0].taskId).toBe('T2');
+    });
+
+    it('retains a concurrent pause and rejects stale completions after reopening', async () => {
+        start();
+        const { started, snapshot } = await dispatchEpic(dir, 'owner', async () => {
+            pauseEpic(dir);
+            return spawn();
+        });
+        expect(snapshot.paused).toBe(true);
+        expect(() => submitEpicTask(dir, 'T1', 'done', started[0].attempt)).toThrow(/paused/);
+        resumeEpic(dir);
+        amendEpic(dir, [{ op: 'reopen_task', taskId: 'T1' }]);
+        expect(() => submitEpicTask(dir, 'T1', 'stale', started[0].attempt)).toThrow();
+    });
+
+    it('requires a real handoff, milestone and baseline evidence and invalidates dependent results', () => {
+        const input = sampleInput();
+        start(input);
+        expect(() => verifyEpicTask(dir, 'T1', [gate])).toThrow(/Submit/);
+        for (const id of ['T1', 'T2', 'T3']) {
+            claimEpicTask(dir, { taskId: id });
+            expect(() => submitEpicTask(dir, id, ' ')).toThrow();
+            submitEpicTask(dir, id, 'report');
+            expect(() => verifyEpicTask(dir, id, [{ ...gate, exitCode: 9 }])).toThrow(/exitCode/);
+            if (id === 'T2') expect(() => verifyEpicTask(dir, id, [{ ...gate, command: 'other' }])).toThrow(/required/);
+            verifyEpicTask(dir, id, [gate]);
+            expect(() => verifyEpicTask(dir, id, [gate])).toThrow();
+        }
+        expect(() => convergeEpic(dir)).toThrow(/required/);
+        convergeEpic(dir, [{ ...gate, ...input.baselineChecks![0] }]);
+        const reopened = amendEpic(dir, [{ op: 'update_task', taskId: 'T1', acceptance: ['new requirement'] }]);
+        expect(reopened.phase).toBe('build');
+        expect(reopened.progress.done).toBe(1);
+        expect(reopened.milestones[1].tasks[0].status).toBe('pending');
+    });
+
+    it('rejects stale verification after an exact file or frozen contract changes', () => {
+        const input = sampleInput();
+        input.milestones[0].tasks[0].writes = ['store.ts'];
+        start(input);
+        const source = path.join(dir, 'store.ts');
+        const claim = claimEpicTask(dir);
+        fs.writeFileSync(source, 'first');
+        submitEpicTask(dir, claim.task.id, 'report');
+        fs.writeFileSync(source, 'other');
+        expect(() => verifyEpicTask(dir, 'T1', [gate])).toThrow(/files changed/);
+        fs.writeFileSync(source, 'first');
+        fs.writeFileSync(claim.specPath, '# Unrecorded edit');
+        expect(() => verifyEpicTask(dir, 'T1', [gate])).toThrow(/specification changed/);
+        fs.writeFileSync(claim.specPath, '# Contract');
+        expect(verifyEpicTask(dir, 'T1', [gate]).progress.done).toBe(1);
     });
 
     it('provides a valid template', () => {
@@ -181,18 +311,14 @@ describe('electron/epic core state machine', () => {
         const reClaim = claimEpicTask(dir, { taskId: 'T1', workerLabel: 'w1' });
         expect(reClaim.reworkContext).toContain('Expected 200 got 401');
         submitEpicTask(dir, 'T1', 'Second attempt');
-        const fail2 = verifyEpicTask(dir, 'T1', [
-            { name: 'unit', command: 'vitest', passed: false, exitCode: 1, durationMs: 280, summary: 'Still 401' },
-        ]);
+        const fail2 = verifyEpicTask(dir, 'T1', [{ name: 'unit', command: 'vitest', passed: false, exitCode: 1, durationMs: 280, summary: 'Still 401' }]);
         expect(fail2.milestones[0].tasks[0].status).toBe('escalated');
         expect(fail2.progress.escalated).toBe(1);
         expect(fail2.smartStatus.kind).toBe('escalated');
 
         // Pass T2
         submitEpicTask(dir, 'T2', 'Implemented scheduler');
-        const passT2 = verifyEpicTask(dir, 'T2', [
-            { name: 'unit', command: 'vitest', passed: true, exitCode: 0, durationMs: 120, summary: 'ok' },
-        ]);
+        const passT2 = verifyEpicTask(dir, 'T2', [{ name: 'unit', command: 'vitest', passed: true, exitCode: 0, durationMs: 120, summary: 'ok' }]);
         expect(passT2.milestones[0].tasks[1].status).toBe('done');
         expect(passT2.progress.done).toBe(1);
 
@@ -200,7 +326,7 @@ describe('electron/epic core state machine', () => {
         claimEpicTask(dir, { taskId: 'T1', workerLabel: 'w1' });
         submitEpicTask(dir, 'T1', 'Fixed auth header');
         const passT1 = verifyEpicTask(dir, 'T1', [
-            { name: 'unit', command: 'vitest', passed: true, exitCode: 0, durationMs: 110, summary: 'all green' },
+            { name: 'm1-check', command: 'pnpm test:m1', passed: true, exitCode: 0, durationMs: 110, summary: 'all green' },
         ]);
         expect(passT1.milestones[0].tasks[0].status).toBe('done');
         expect(passT1.milestones[1].tasks[0].status).toBe('ready');
@@ -211,9 +337,7 @@ describe('electron/epic core state machine', () => {
         // Finish T3
         claimEpicTask(dir, { taskId: 'T3', workerLabel: 'w3' });
         submitEpicTask(dir, 'T3', 'Wired middleware');
-        verifyEpicTask(dir, 'T3', [
-            { name: 'e2e', command: 'vitest e2e', passed: true, exitCode: 0, durationMs: 500, summary: 'pass' },
-        ]);
+        verifyEpicTask(dir, 'T3', [{ name: 'e2e', command: 'vitest e2e', passed: true, exitCode: 0, durationMs: 500, summary: 'pass' }]);
 
         const converged = convergeEpic(
             dir,
@@ -277,9 +401,7 @@ describe('electron/epic core state machine', () => {
         expect(reopened.milestones[0].tasks[0].status).toBe('ready');
 
         // Reject cyclic amendment
-        expect(() =>
-            amendEpic(dir, [{ op: 'update_task', taskId: 'T1', deps: ['T3'] }], 'Invalid cycle')
-        ).toThrow(EpicError);
+        expect(() => amendEpic(dir, [{ op: 'update_task', taskId: 'T1', deps: ['T3'] }], 'Invalid cycle')).toThrow(EpicError);
     });
 
     it('reports parallelReadyTaskIds on claim and rejects evidence-free verification checks', () => {

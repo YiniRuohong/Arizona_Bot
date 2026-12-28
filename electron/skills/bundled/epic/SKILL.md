@@ -5,7 +5,6 @@ allowed-tools:
   - Bash
   - Read
   - Write
-  - Task
 description-zh: "长期大工程引擎：按 Freeze 冻结规范 → 并行 DAG Nano 构建 → 真实证据验证与自动返工 → Converge 收敛推进，并在聊天区以 GPU 动效实时展示进度"
 description-ja: "長期大規模プロジェクト実行：仕様凍結 → 並列DAG Nano実装 → 実証ベース検証・自動リワーク → 収束の4フェーズで進行し、チャットUIにリアルタイム表示"
 ---
@@ -17,7 +16,7 @@ Run complex, long-running engineering builds, migrations, or deep technical inve
 ## Four Signature Pillars (What Makes Epic Mode Different)
 
 1. **Freeze First — Activate the Live Dashboard Immediately**: Never dive straight into 50 ad-hoc commands. After a brief reconnaissance (≤2 quick inspection commands if needed), initialize the DAG (`alma epic init`) and freeze the spec (`alma epic freeze`) so the live animated progress panel lights up immediately and scope cannot drift.
-2. **DAG Parallel Wave Fan-Out**: Whenever `alma epic claim` or `<active_epic>` reports multiple independent `ready` tasks (`parallelReadyTaskIds`), claim them concurrently with distinct `--worker <label>` names (e.g., `--worker parser`, `--worker ui`, `--worker tests`) and fan them out in parallel via `Task` subagents (or isolated git worktrees). The live UI displays all active parallel workers simultaneously.
+2. **Lead → builders → integration → fresh review**: The owner thread runs the scheduler. Only the owner submits and verifies results. Use the Lead children returned by dispatch, and keep the number of concurrent jobs within workspace limits.
 3. **Evidence-Backed Verification Gate & Bounded Rework**: Never mark a task `done` from intuition. Every `alma epic verify` check MUST include real evidence (`command`, `exitCode`, `durationMs`, `summary` — rubber-stamp checks without evidence are rejected). Any failed check automatically opens a scoped `rework` cycle with the exact failure summary injected into the next claim (escalating transparently at `maxReworkCycles`).
 4. **Live Mid-Flight Steering**: Freezing stops AI drift, never human course corrections. Always honor `USER STEERING DIRECTIVES` injected via `<active_epic>` (from the UI's Steer/Prioritize/Skip/Pause controls or `alma epic steer` / `amend`).
 
@@ -37,27 +36,26 @@ Run complex, long-running engineering builds, migrations, or deep technical inve
    ```
    This computes a SHA-256 `specHash`, locks the manifest, and transitions the live UI from `Freeze` into `Build`.
 
-### Phase 2 — Build (Parallel Wave Fan-Out or Sequential)
+Give each task a concrete acceptance contract and `writes` (literal workspace-relative files/directories, e.g. `["src/parser", "tests/parser.test.ts"]`). Use `[]` for read-only research. Omitted scope reserves the whole workspace. Exact file entries are fingerprinted at submit and checked again at verification. Directory entries only reserve write scope. Use dependencies for shared inputs and a separate integration task for cross-component changes. For `worktree: true` use manual `alma epic claim --task T1`, create an isolated checkout yourself and integrate before submission.
 
-Claim the next ready (or rework) task with a descriptive worker label:
+### Phase 2 — Dispatch and integrate
+
+Run `alma epic dispatch --limit 3 --json` from the owner chat. Set a lower limit if required. This starts real Lead child threads, prioritizing reviews, repairs and then ready tasks. Use `alma lead wait '#1' '#2'` with the returned numbers, then inspect each report against its contract and integrate the changes. Check `alma epic status --json` on resume and after steering. Join existing assignments before starting more work. If startup is interrupted, inspect `alma lead status` and resolve the old child before reopening its task. A paused scheduler prevents further progress, running children need separate coordination.
+
 ```bash
-alma epic claim --worker main
+alma epic submit T1 --attempt BUILDER_ATTEMPT --report report.md
+alma epic dispatch --limit 3 --json
 ```
-- **Parallel Waves**: If `parallelReadyTaskIds` is non-empty, claim each independent task with its own `--worker <role>` and dispatch concurrent `Task` subagents so independent milestones/tasks run in parallel.
-- **Stay Nano**: Keep every deliverable minimal, focused, and free of speculative abstractions or dead code.
-- Submit an honest implementation/findings report as soon as a task finishes:
-  ```bash
-  alma epic submit T1 --report "Implemented X; changed files: ..."
-  ```
 
-### Phase 3 — Verify & Bounded Rework Loop
+### Phase 3 — Independent verification and bounded repair
 
-Run real verification commands (builds, unit tests, typecheck, lint, or domain-specific inspection/validation scripts), then record structured JSON evidence:
+The second dispatch starts fresh isolated reviewers for submitted builds. Wait for their replies. Inspect the actual evidence and run missing checks yourself. Record the reviewer attempt returned by dispatch, distinct from the builder attempt. Manual claims omit both attempt flags and need direct verification by the lead.
+
 ```bash
-alma epic verify T1 --checks '[{"name":"unit","command":"pnpm vitest run","passed":true,"exitCode":0,"durationMs":420,"summary":"12/12 passed"}]'
+alma epic verify T1 --attempt REVIEWER_ATTEMPT --checks '[{"name":"unit","command":"pnpm vitest run","passed":true,"exitCode":0,"durationMs":420,"summary":"12/12 passed"}]'
 ```
-- **All passed**: Task becomes `done`, verified check counters increment live, and dependent tasks unlock automatically.
-- **Any failed**: Task enters `rework` (or `escalated` at `maxReworkCycles`). Re-claim it (`alma epic claim --task T1 --worker fix-T1`), fix the exact root cause, resubmit, and re-verify.
+
+Include every declared milestone `verifyGates` name and exact command when closing its last task. A failure routes the finding back into the next build contract. Repeat dispatch, integration and verification until finished. On escalation, surface the failed checks and get a decision. For final convergence supply every declared `baselineChecks` name and exact command. Never invent an exit code.
 
 ### Phase 4 — Converge
 

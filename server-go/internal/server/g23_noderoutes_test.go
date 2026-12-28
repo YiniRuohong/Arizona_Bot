@@ -27,6 +27,8 @@ func TestG23NodeRoutesMatch(t *testing.T) {
 		"/api/cloud-browser/test-cdp",
 		"/api/cloud-browser/muse-plan",
 		"/api/cloud-browser/remote-node",
+		"/api/epic",
+		"/api/epic/dispatch",
 		"/api/settings",
 	} {
 		if !matches(p) {

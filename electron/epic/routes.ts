@@ -5,6 +5,7 @@ import * as epic from './core';
 import type { EpicAmendOp, EpicCheckResultInput, EpicInitInput } from './types';
 
 export interface EpicRouteDeps {
+    spawn?: epic.EpicSpawn;
     resolveThreadWorkspaceDir: (threadId: string) => string | null;
     broadcast: (type: string, data: Record<string, unknown>) => void;
 }
@@ -38,7 +39,7 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
         }
     };
 
-    const handle = (
+    const handle = async (
         req: express.Request,
         res: express.Response,
         action: (rootDir: string, threadId?: string) => unknown,
@@ -48,14 +49,11 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
         try {
             const rootDir = resolveRoot(params.dir, params.threadId);
             if (!rootDir) {
-                return res
-                    .status(400)
-                    .json({ error: 'Cannot resolve a workspace — pass "dir" (workspace path) or "threadId".' });
+                return res.status(400).json({ error: 'Cannot resolve a workspace — pass "dir" (workspace path) or "threadId".' });
             }
-            const threadId =
-                typeof params.threadId === 'string' && params.threadId.trim() ? params.threadId.trim() : undefined;
+            const threadId = typeof params.threadId === 'string' && params.threadId.trim() ? params.threadId.trim() : undefined;
             if (options?.claimOwner) epic.claimEpicOwnership(rootDir, threadId);
-            const result = action(rootDir, threadId);
+            const result = await action(rootDir, threadId);
             if (options?.broadcast !== false) broadcastUpdate(rootDir, threadId);
             return res.json(result);
         } catch (error) {
@@ -72,22 +70,20 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
     });
 
     app.get('/api/epic', (req, res) => {
-        handle(
-            req,
-            res,
-            (rootDir, threadId) =>
-                threadId ? epic.getEpicSnapshotForThread(rootDir, threadId) : epic.getEpicSnapshot(rootDir),
-            { broadcast: false }
-        );
+        handle(req, res, (rootDir, threadId) => (threadId ? epic.getEpicSnapshotForThread(rootDir, threadId) : epic.getEpicSnapshot(rootDir)), {
+            broadcast: false,
+        });
     });
 
     app.post('/api/epic/init', (req, res) => {
-        handle(req, res, (rootDir, threadId) =>
-            epic.initEpic(rootDir, (req.body?.epic ?? req.body) as EpicInitInput, {
+        handle(req, res, (rootDir, threadId) => {
+            const owner = epic.getEpicSnapshot(rootDir).ownerThreadId;
+            if (owner && threadId && owner !== threadId) throw new epic.EpicError('This epic belongs to another thread.', 409);
+            return epic.initEpic(rootDir, (req.body?.epic ?? req.body) as EpicInitInput, {
                 force: req.body?.force === true,
                 ownerThreadId: threadId,
-            })
-        );
+            });
+        });
     });
 
     app.post('/api/epic/freeze', (req, res) => {
@@ -100,6 +96,14 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
                 }),
             { claimOwner: true }
         );
+    });
+
+    app.post('/api/epic/dispatch', (req, res) => {
+        handle(req, res, (rootDir, threadId) => {
+            if (!deps.spawn) throw new epic.EpicError('Lead service unavailable', 503);
+            if (!threadId) throw new epic.EpicError('Run dispatch inside the owning Alma thread.', 409);
+            return epic.dispatchEpic(rootDir, threadId, deps.spawn, req.body?.limit);
+        });
     });
 
     app.post('/api/epic/claim', (req, res) => {
@@ -119,7 +123,8 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
         handle(
             req,
             res,
-            rootDir => epic.submitEpicTask(rootDir, String(req.body?.taskId ?? ''), String(req.body?.report ?? '')),
+            rootDir =>
+                epic.submitEpicTask(rootDir, String(req.body?.taskId ?? ''), typeof req.body?.report === 'string' ? req.body.report : '', req.body?.attempt),
             { claimOwner: true }
         );
     });
@@ -128,24 +133,13 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
         handle(
             req,
             res,
-            rootDir =>
-                epic.verifyEpicTask(
-                    rootDir,
-                    String(req.body?.taskId ?? ''),
-                    (req.body?.checks ?? []) as EpicCheckResultInput[]
-                ),
+            rootDir => epic.verifyEpicTask(rootDir, String(req.body?.taskId ?? ''), (req.body?.checks ?? []) as EpicCheckResultInput[], req.body?.attempt),
             { claimOwner: true }
         );
     });
 
     app.post('/api/epic/pause', (req, res) => {
-        handle(
-            req,
-            res,
-            rootDir =>
-                epic.pauseEpic(rootDir, typeof req.body?.reason === 'string' ? req.body.reason : undefined),
-            { claimOwner: true }
-        );
+        handle(req, res, rootDir => epic.pauseEpic(rootDir, typeof req.body?.reason === 'string' ? req.body.reason : undefined), { claimOwner: true });
     });
 
     app.post('/api/epic/resume', (req, res) => {
@@ -153,24 +147,14 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
     });
 
     app.post('/api/epic/steer', (req, res) => {
-        handle(
-            req,
-            res,
-            rootDir => epic.steerEpic(rootDir, typeof req.body?.direction === 'string' ? req.body.direction : ''),
-            { claimOwner: true }
-        );
+        handle(req, res, rootDir => epic.steerEpic(rootDir, typeof req.body?.direction === 'string' ? req.body.direction : ''), { claimOwner: true });
     });
 
     app.post('/api/epic/amend', (req, res) => {
         handle(
             req,
             res,
-            rootDir =>
-                epic.amendEpic(
-                    rootDir,
-                    (req.body?.ops ?? []) as EpicAmendOp[],
-                    typeof req.body?.reason === 'string' ? req.body.reason : undefined
-                ),
+            rootDir => epic.amendEpic(rootDir, (req.body?.ops ?? []) as EpicAmendOp[], typeof req.body?.reason === 'string' ? req.body.reason : undefined),
             { claimOwner: true }
         );
     });
@@ -182,9 +166,7 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
             rootDir =>
                 epic.convergeEpic(
                     rootDir,
-                    Array.isArray(req.body?.baselineResults)
-                        ? (req.body.baselineResults as EpicCheckResultInput[])
-                        : undefined,
+                    Array.isArray(req.body?.baselineResults) ? (req.body.baselineResults as EpicCheckResultInput[]) : undefined,
                     typeof req.body?.summary === 'string' ? req.body.summary : undefined,
                     { allowEscalated: req.body?.allowEscalated === true }
                 ),
