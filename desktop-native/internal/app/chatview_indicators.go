@@ -171,12 +171,13 @@ func (a *App) cvIndFetchEpic(id string, force bool) {
 	if t.epicBusy || (!force && t.epicAt > 0 && nowMs()-t.epicAt < cvIndPlanDedupe.Milliseconds()) {
 		return
 	}
+	before := t.epic
 	t.epicBusy = true
 	go func() {
 		ep, err := a.client.CVIndEpic(a.ctx, id)
 		a.update(func() {
 			t.epicBusy = false
-			if err != nil {
+			if t.epic != before || err != nil {
 				return
 			}
 			t.epic, t.epicAt = ep, nowMs()

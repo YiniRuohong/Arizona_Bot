@@ -6726,6 +6726,13 @@ Environment:
             if (snap.smartStatus?.headline) {
                 console.log(`  Status: ${snap.smartStatus.headline}${snap.smartStatus.detail ? ` — ${snap.smartStatus.detail}` : ''}`);
             }
+            if (snap.automation) {
+                console.log('  Goal: ' + snap.goal);
+                for (const objective of snap.automation.objectives) {
+                    const latest = snap.baselineResults?.find(check => check.name === objective.name);
+                    console.log('  ' + objective.name + ': ' + (latest?.value ?? '—') + ' / ' + objective.operator + ' ' + objective.target + ' ' + objective.unit);
+                }
+            }
             for (const m of snap.milestones || []) {
                 console.log(`\n  [${m.status}] ${m.id} · ${m.title} (${m.done}/${m.total})`);
                 for (const t of m.tasks || []) {
@@ -6735,7 +6742,7 @@ Environment:
                         t.status === 'verifying' ? '◎' :
                         t.status === 'rework' ? '↻' :
                         t.status === 'escalated' ? '!' : '○';
-                    const extra = t.reworkCycles > 0 ? ` (rework ${t.reworkCycles}/${t.maxReworkCycles})` : '';
+                    const extra = t.reworkCycles > 0 ? ` (rework ${t.reworkCycles}/${t.maxReworkCycles || '∞'})` : '';
                     const assigned = t.assignment ? ' ' + (t.workerLabel || 'awaiting review') + ' --attempt ' + t.assignment.attempt : '';
                     console.log(`    ${icon} ${t.id} ${t.title} [${t.status}]${extra}${assigned}`);
                 }

@@ -6,6 +6,7 @@ import type { EpicAmendOp, EpicCheckResultInput, EpicInitInput } from './types';
 
 export interface EpicRouteDeps {
     spawn?: epic.EpicSpawn;
+    resume?: (snapshot: epic.EpicSnapshot) => void;
     resolveThreadWorkspaceDir: (threadId: string) => string | null;
     broadcast: (type: string, data: Record<string, unknown>) => void;
 }
@@ -143,7 +144,16 @@ export function registerEpicRoutes(app: express.Application, deps: EpicRouteDeps
     });
 
     app.post('/api/epic/resume', (req, res) => {
-        handle(req, res, rootDir => epic.resumeEpic(rootDir), { claimOwner: true });
+        handle(
+            req,
+            res,
+            rootDir => {
+                const snapshot = epic.resumeEpic(rootDir);
+                deps.resume?.(snapshot);
+                return snapshot;
+            },
+            { claimOwner: true }
+        );
     });
 
     app.post('/api/epic/steer', (req, res) => {

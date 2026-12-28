@@ -1,6 +1,6 @@
 ---
 name: epic
-description: "Orchestrate long-running engineering projects or deep technical investigations using a nanolize-inspired 4-phase deterministic loop: Freeze spec & baseline checks -> Parallel DAG Build with Stay-Nano discipline -> Evidence-backed Verify & bounded rework -> Converge. Progress animates live in the chat UI."
+description: "Orchestrate long-running engineering projects or deep technical investigations using a nanolize-inspired 4-phase deterministic loop: Freeze spec & baseline checks -> Parallel DAG Build with Stay-Nano discipline -> Evidence-backed Verify & iterative rework -> Converge. Progress animates live in the chat UI."
 allowed-tools:
   - Bash
   - Read
@@ -12,6 +12,12 @@ description-ja: "長期大規模プロジェクト実行：仕様凍結 → 並�
 # Epic Skill (`/epic`)
 
 Run complex, long-running engineering builds, migrations, or deep technical investigations (architecture audits, reverse engineering, multi-module features, simulation pipelines) using a **4-phase deterministic state machine** (`Freeze → Build → Verify → Converge`). All state persists under `<workspace>/.alma/epic/` so work survives restarts, stays auditable, and drives the live GPU-animated Epic dashboard above the chat composer.
+
+## Automatic runs
+
+When the server injects <automatic_epic>, the scheduler is already running. Report the current stage, frozen numeric targets, measured values and outstanding findings. Let the server run the independent planner, builders, reviewers and final auditor. Do not execute the manual commands below. Repairs have no round limit. A paused run needs its blocker resolved and explicit resume. A successful audit is required for completion.
+
+## Manual runs only
 
 ## Four Signature Pillars (What Makes Epic Mode Different)
 

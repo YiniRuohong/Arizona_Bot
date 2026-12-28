@@ -84,6 +84,10 @@ func epicProgressFraction(ep *api.CVIndEpic) float32 {
 	if ep.Phase == "completed" {
 		return 1
 	}
+	if ep.Automation != nil {
+		// Each verified task earns one step. Final measurement earns the last.
+		return float32(ep.Progress.Done+ep.Progress.Skipped) / float32(ep.Progress.Total+1)
+	}
 	if ep.Progress.Total <= 0 {
 		switch ep.Phase {
 		case "freeze":
@@ -321,16 +325,19 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 	}
 	done, total := ep.Progress.Done, ep.Progress.Total
 	completed := ep.Phase == "completed"
-	all := completed || (total > 0 && done == total && ep.Progress.Escalated == 0)
+	all := completed || (ep.Automation == nil && total > 0 && done == total && ep.Progress.Escalated == 0)
 	if !t.epicSeen || t.epicAll != all {
 		t.epicSeen, t.epicAll, t.epicOpen = true, all, !all
 	}
 	open := t.epicOpen
 	accent := epicAccentColor(p, ep)
-	active := !ep.Paused && !completed && (generating || ep.Progress.ActiveWorkers > 0 || ep.Progress.InProgress > 0 || ep.Progress.Verifying > 0)
+	active := !ep.Paused && !completed && (ep.Automation != nil || generating || ep.Progress.ActiveWorkers > 0 || ep.Progress.InProgress > 0 || ep.Progress.Verifying > 0)
 	activeID := epicActiveTaskID(ep)
 	targetFrac := epicProgressFraction(ep)
 	pctInt := int(math.Round(float64(targetFrac * 100)))
+	if !completed {
+		pctInt = min(99, pctInt)
+	}
 
 	cvEpicCard(c, p, accent, active, completed).Children(func() {
 		// ── 0. GPU Animated Top Energy Ribbon ───────────────────────────
@@ -410,12 +417,17 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 						mgRoll(c, "epic-rwk", strconv.Itoa(ep.Progress.Rework), textXs, 13/textXs, cvIndAmber(p))
 					})
 				}
-				mgRoll(c, "epic-pct", strconv.Itoa(pctInt)+"%", textXs, 13/textXs, accent)
+				if total > 0 {
+					mgRoll(c, "epic-pct", strconv.Itoa(pctInt)+"%", textXs, 13/textXs, accent)
+				}
 				trackA := float32(0.20)
 				if p.Dark {
 					trackA = 0.24
 				}
 				ringDone, ringTotal := done, total
+				if ep.Automation != nil {
+					ringDone, ringTotal = pctInt, 100
+				}
 				if ringTotal == 0 {
 					ringDone, ringTotal = epicPhaseIndex(ep.Phase), 4
 				}
@@ -438,6 +450,19 @@ func (a *App) cvEpicIndicator(c *ui.Context, p *theme.Palette, id string, t *cvI
 				bring = cvEpicNear(ep, activeID)
 			}
 			list.Children(func() {
+				if ep.Automation != nil {
+					cvIndText(c, ep.Goal, textSm, 16, p.Foreground).MaxLines(3).Ellipsis("…")
+					for _, obj := range ep.Automation.Objectives {
+						label, met := epicMetricLabel(obj, ep.BaselineResults)
+						color := p.MutedForeground
+						if met {
+							color = msgGreen(p)
+						} else if ep.Evaluations > 0 {
+							color = cvIndAmber(p)
+						}
+						cvIndText(c, label, textXs, 14, color).MaxLines(2).Ellipsis("…")
+					}
+				}
 				for i := range ep.Milestones {
 					a.cvEpicMilestone(c, p, id, t, &ep.Milestones[i], generating, bring)
 				}
@@ -682,6 +707,14 @@ func (a *App) cvEpicPhaseTrack(c *ui.Context, p *theme.Palette, ep *api.CVIndEpi
 			r := box.H / 2
 			pt.Fill(box, p.Border.Alpha(0.30), r)
 			fw := box.W * fillFrac
+			if fw < 1 && anim && ep.Automation != nil {
+				pt.AnimationFrameRate(d1LoopFPS)
+				sweep := epicPhaseSweep(pt.Now(), 1800*time.Millisecond)
+				width := box.W * 0.22
+				pt.Clip(box, r, func() {
+					pt.Fill(ui.Rect{X: box.X - width + (box.W+width)*sweep, Y: box.Y, W: width, H: box.H}, accent.Alpha(0.72), r)
+				})
+			}
 			if fw < 1 {
 				return
 			}
@@ -720,6 +753,22 @@ func (a *App) cvEpicPhaseTrack(c *ui.Context, p *theme.Palette, ep *api.CVIndEpi
 
 func (a *App) cvEpicSmartTicker(c *ui.Context, p *theme.Palette, ep *api.CVIndEpic, active bool) {
 	ss := ep.SmartStatus
+	if ep.Automation != nil && !ep.Paused && ep.Phase != "completed" {
+		if ep.Phase == "freeze" {
+			ss.Headline = i18n.T("chat.epic.planning", "Defining measurable targets and planning tasks…")
+		} else {
+			if ep.Phase == "converge" {
+				ss.Headline = i18n.T("chat.epic.audit", "Measuring final results…")
+			}
+			round := ep.Evaluations + 1
+			for _, m := range ep.Milestones {
+				for _, task := range m.Tasks {
+					round = max(round, task.ReworkCycles+1)
+				}
+			}
+			ss.Headline = i18n.T("chat.epic.round", "Round {{n}}", "n", strconv.Itoa(round)) + " · " + ss.Headline
+		}
+	}
 	if ss.Headline == "" {
 		return
 	}
@@ -833,7 +882,7 @@ func (a *App) cvEpicMilestone(c *ui.Context, p *theme.Palette, id string, t *cvI
 }
 
 func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, id string, t *cvIndT, tk *api.CVIndEpicTask, generating bool) ui.Element {
-	row := ui.Row(c.Key("epic-tk-"+tk.ID)).AlignItems(ui.Center).Gap(6.5)
+	row := ui.Row(c.Key("epic-tk-" + tk.ID)).AlignItems(ui.Center).Gap(6.5)
 	if tk.LastFailure != "" && (tk.Status == "rework" || tk.Status == "escalated") {
 		row.Tooltip(tk.LastFailure)
 	}
@@ -893,7 +942,7 @@ func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, id string, t *cvInd
 			if tk.Status == "escalated" {
 				col = cvIndRed(p)
 			}
-			cvIndText(c, strconv.Itoa(tk.ReworkCycles)+"/"+strconv.Itoa(tk.MaxReworkCycles), textXs, 13, col).Shrink(0)
+			cvIndText(c, strconv.Itoa(tk.ReworkCycles)+"/"+epicRetryLimit(tk.MaxReworkCycles), textXs, 13, col).Shrink(0)
 		} else if len(tk.LastChecks) > 0 {
 			passed := 0
 			for _, chk := range tk.LastChecks {
@@ -935,4 +984,21 @@ func (a *App) cvEpicTaskRow(c *ui.Context, p *theme.Palette, id string, t *cvInd
 			}
 		}
 	})
+}
+
+func epicRetryLimit(limit int) string {
+	if limit == 0 {
+		return "∞"
+	}
+	return strconv.Itoa(limit)
+}
+
+func epicMetricLabel(obj api.CVIndEpicObjective, checks []api.CVIndEpicCheck) (string, bool) {
+	target := obj.Operator + " " + strconv.FormatFloat(obj.Target, 'f', -1, 64) + " " + obj.Unit
+	for _, check := range checks {
+		if check.Name == obj.Name && check.Value != nil {
+			return obj.Name + "   " + strconv.FormatFloat(*check.Value, 'f', -1, 64) + " / " + target, check.Passed
+		}
+	}
+	return obj.Name + "   " + target, false
 }

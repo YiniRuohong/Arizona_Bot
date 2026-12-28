@@ -4,6 +4,9 @@ import * as path from 'path';
 import { assignmentBrief, awaitingReview, claimableTasks, planWave } from './scheduler';
 import type {
     EpicAmendOp,
+    EpicAutomation,
+    EpicControl,
+    EpicObjective,
     EpicAmendmentRecord,
     EpicCheckDef,
     EpicCheckRecord,
@@ -323,6 +326,9 @@ function buildSmartStatus(manifest: EpicManifest, state: EpicState, progress: Ep
         };
     }
 
+    if (state.paused) return { kind: 'paused', headline: state.pauseReason || 'Epic paused' };
+    if (manifest.automation && state.phase === 'freeze') return { kind: 'freeze', headline: 'Defining measurable targets and planning dependencies' };
+    if (manifest.automation && state.phase === 'converge') return { kind: 'converge', headline: 'Measuring the integrated result against frozen targets' };
     const allTasks = manifest.milestones.flatMap(m => m.tasks.map(t => ({ def: t, rt: state.tasks[t.id] })));
 
     const escalated = allTasks.find(x => x.rt?.status === 'escalated');
@@ -338,16 +344,8 @@ function buildSmartStatus(manifest: EpicManifest, state: EpicState, progress: Ep
     if (rework) {
         return {
             kind: 'rework',
-            headline: `Rework ${rework.rt.reworkCycles}/${rework.def.maxReworkCycles}: ${rework.def.title}`,
+            headline: `Rework ${rework.rt.reworkCycles}/${manifest.automation ? '∞' : rework.def.maxReworkCycles}: ${rework.def.title}`,
             detail: rework.rt.lastFailure || 'Verification check failed',
-        };
-    }
-
-    if (state.paused) {
-        return {
-            kind: 'paused',
-            headline: state.pauseReason || 'Epic paused',
-            detail: `${progress.done}/${progress.total} done`,
         };
     }
 
@@ -460,7 +458,7 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
                 worktree: t.worktree,
                 runs: rt?.runs ?? 0,
                 reworkCycles: rt?.reworkCycles ?? 0,
-                maxReworkCycles: t.maxReworkCycles,
+                maxReworkCycles: manifest.automation ? 0 : t.maxReworkCycles,
                 priority: rt?.priority ?? 0,
                 skipReason: rt?.skipReason,
                 workerLabel: rt?.workerLabel,
@@ -496,13 +494,17 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
         verifying,
         rework,
         escalated,
-        activeWorkers: inProgress + verifying - waitingForReview,
+        activeWorkers: inProgress + verifying - waitingForReview + (state.control ? 1 : 0),
         checksPassed,
         checksFailed,
     };
 
     return {
         exists: true,
+        automation: manifest.automation,
+        control: state.control,
+        evaluations: state.evaluations,
+        baselineResults: state.baselineResults,
         workspacePath: path.resolve(rootDir),
         ownerThreadId: manifest.ownerThreadId,
         id: manifest.id,
@@ -581,6 +583,72 @@ export function claimEpicOwnership(rootDir: string, threadId?: string): void {
         manifest.updatedAt = new Date().toISOString();
         writeJsonAtomic(manifestPath(rootDir), manifest);
     }
+}
+
+export function beginEpic(root: string, owner: string, requestId: string, prompt: string): EpicSnapshot {
+    const existing = getEpicSnapshot(root);
+    if (existing.exists) {
+        if (existing.ownerThreadId !== owner) throw new EpicError('Workspace already has another Epic owner.', 409);
+        if (existing.phase !== 'completed' || existing.automation?.requestId === requestId) return existing;
+        archiveEpic(root);
+    }
+    const now = new Date().toISOString();
+    const automation: EpicAutomation = { requestId, prompt, objectives: [] };
+    const manifest: EpicManifest = {
+        version: 'alma-epic/v1',
+        id: crypto.randomUUID(),
+        ownerThreadId: owner,
+        revision: 1,
+        title: prompt.slice(0, 100),
+        goal: prompt,
+        automation,
+        milestones: [],
+        nanoRules: [],
+        baselineChecks: [],
+        steeringNotes: [],
+        amendments: [],
+        createdAt: now,
+        updatedAt: now,
+    };
+    const state: EpicState = { phase: 'freeze', paused: false, tasks: {}, updatedAt: now };
+    writeJsonAtomic(manifestPath(root), manifest);
+    writeJsonAtomic(statePath(root), state);
+    return buildSnapshot(root, manifest, state);
+}
+
+export function setEpicControl(root: string, control?: EpicControl): void {
+    const { state } = loadManifestAndState(root);
+    state.control = control;
+    state.updatedAt = new Date().toISOString();
+    writeJsonAtomic(statePath(root), state);
+}
+
+export function acceptEpicPlan(root: string, plan: EpicInitInput & { objectives: EpicObjective[] }): EpicSnapshot {
+    const { manifest, state } = loadManifestAndState(root);
+    if (!manifest.automation || state.paused || manifest.frozenAt) throw new EpicError('No pending plan');
+    const { milestones, taskMap } = validateAndNormalizeInput(plan);
+    if (!Array.isArray(plan.objectives) || !plan.objectives.length) throw new EpicError('Define measurable objectives');
+    const checks = validateChecks(plan.objectives);
+    const objectives = plan.objectives.map((o, i) => {
+        if (!taskMap.has(o.taskId) || !Number.isFinite(o.target) || !['>=', '<=', '='].includes(o.operator) || typeof o.unit !== 'string' || !o.unit.trim()) {
+            throw new EpicError('Invalid objective: ' + o.name);
+        }
+        return { ...checks[i], taskId: o.taskId, operator: o.operator, target: o.target, unit: o.unit.trim() };
+    });
+    for (const { task } of taskMap.values()) {
+        if (task.worktree || !task.acceptance.some(x => x.trim())) throw new EpicError('Expected automatic task with acceptance: ' + task.id);
+        state.tasks[task.id] = { status: 'pending', runs: 0, verifyRuns: 0, reworkCycles: 0, lastChecks: [] };
+    }
+    manifest.title = plan.title.trim();
+    manifest.goal = plan.goal.trim();
+    manifest.automation.objectives = objectives;
+    manifest.milestones = milestones;
+    manifest.baselineChecks = checks;
+    manifest.nanoRules = Array.isArray(plan.nanoRules) ? plan.nanoRules.map(String) : [];
+    state.control = undefined;
+    writeJsonAtomic(manifestPath(root), manifest);
+    writeJsonAtomic(statePath(root), state);
+    return freezeEpic(root, [manifest.automation.prompt, manifest.goal, JSON.stringify(objectives, null, 2)].join('\n\n'));
 }
 
 export function initEpic(rootDir: string, input: EpicInitInput, opts?: { force?: boolean; ownerThreadId?: string }): EpicSnapshot {
@@ -854,6 +922,7 @@ function evidence(checks: EpicCheckResultInput[], recordedAt: string): EpicCheck
         }
         return {
             ...defs[i],
+            value: c.value,
             passed: c.passed,
             exitCode: c.exitCode,
             durationMs: c.durationMs,
@@ -929,7 +998,7 @@ export function verifyEpicTask(rootDir: string, taskId: string, checks: EpicChec
     } else {
         rt.reworkCycles += 1;
         rt.lastFailure = failed.map(f => `${f.name}: ${f.summary || `exit ${f.exitCode}`}`).join('; ');
-        rt.status = rt.reworkCycles >= taskDef.maxReworkCycles ? 'escalated' : 'rework';
+        rt.status = !manifest.automation && rt.reworkCycles >= taskDef.maxReworkCycles ? 'escalated' : 'rework';
     }
 
     state.updatedAt = now;
@@ -938,6 +1007,22 @@ export function verifyEpicTask(rootDir: string, taskId: string, checks: EpicChec
     writeJsonAtomic(statePath(rootDir), state);
 
     return buildSnapshot(rootDir, manifest, state);
+}
+
+export function resetFailedAssignment(root: string, taskId: string, attempt: string, reason: string): void {
+    const { state } = loadManifestAndState(root);
+    const task = state.tasks[taskId];
+    if (task?.assignment?.attempt !== attempt) return;
+    if (task.assignment.role === 'reviewer' && task.builder) {
+        task.assignment = task.builder;
+    } else {
+        task.status = 'rework';
+        task.assignment = undefined;
+    }
+    task.workerLabel = undefined;
+    task.lastFailure = reason;
+    task.updatedAt = state.updatedAt = new Date().toISOString();
+    writeJsonAtomic(statePath(root), state);
 }
 
 export function pauseEpic(rootDir: string, reason?: string): EpicSnapshot {
@@ -975,6 +1060,58 @@ export function convergeEpic(rootDir: string, baselineResults?: EpicCheckResultI
 
     const now = new Date().toISOString();
     const records = evidence(baselineResults ?? [], now);
+    if (manifest.automation) {
+        const objectives = manifest.automation.objectives;
+        if (!objectives.length || records.length !== objectives.length) throw new EpicError('Expected exactly one result per objective');
+        const repairs = new Map<string, string[]>();
+        for (const objective of objectives) {
+            const record = records.find(c => c.name === objective.name && c.command === objective.command);
+            const value = record?.value;
+            if (!record?.summary || typeof value !== 'number' || !Number.isFinite(value)) throw new EpicError('Missing measurement: ' + objective.name);
+            const { target, operator } = objective;
+            const met = operator === '>=' ? value >= target : operator === '<=' ? value <= target : value === target;
+            if (!met || !record.passed) {
+                record.passed = false;
+                const findings = repairs.get(objective.taskId) ?? [];
+                findings.push(objective.name + ': ' + value + ' vs ' + operator + target + ' ' + objective.unit + '. ' + record.summary);
+                repairs.set(objective.taskId, findings);
+            }
+        }
+        state.evaluations = (state.evaluations ?? 0) + 1;
+        writeJsonAtomic(path.join(epicDir(rootDir), 'evaluations', state.evaluations + '.json'), {
+            specHash: manifest.specHash,
+            reviewer: state.control,
+            records,
+            recordedAt: now,
+        });
+        state.control = undefined;
+        state.baselineResults = records;
+        if (repairs.size) {
+            const dirty = new Set(repairs.keys());
+            let count: number;
+            do {
+                count = dirty.size;
+                for (const m of manifest.milestones) {
+                    const depends = m.deps.some(id => manifest.milestones.find(x => x.id === id)?.tasks.some(t => dirty.has(t.id)));
+                    for (const t of m.tasks) if (depends || t.deps.some(id => dirty.has(id))) dirty.add(t.id);
+                }
+            } while (dirty.size !== count);
+            for (const id of dirty) {
+                const rt = state.tasks[id];
+                rt.status = 'pending';
+                rt.lastChecks = [];
+                rt.lastFailure = repairs.get(id)?.join('; ') ?? 'Reintegrate repaired prerequisites';
+                rt.reworkCycles++;
+                rt.updatedAt = now;
+            }
+            refreshReadyStatuses(manifest, state);
+            for (const id of dirty) if (state.tasks[id].status === 'ready') state.tasks[id].status = 'rework';
+            state.phase = 'build';
+            state.updatedAt = now;
+            writeJsonAtomic(statePath(rootDir), state);
+            return buildSnapshot(rootDir, manifest, state);
+        }
+    }
     const failed = records.filter(c => !c.passed);
     if (failed.length) throw new EpicError('Baseline verification failed: ' + failed.map(c => c.name).join(', '), 409);
     requireGates(manifest.baselineChecks, records);
@@ -1023,6 +1160,7 @@ export function deleteEpic(rootDir: string): { deleted: boolean } {
 function recomputeSpecHash(rootDir: string, manifest: EpicManifest, legacyFreeze = false): string {
     const content = fs.existsSync(specPath(rootDir)) ? fs.readFileSync(specPath(rootDir), 'utf8') : '';
     const hash = crypto.createHash('sha256').update(content).update('\n---\n').update(JSON.stringify(manifest.milestones));
+    if (manifest.automation) hash.update(JSON.stringify([manifest.automation, manifest.goal, manifest.nanoRules, manifest.baselineChecks]));
     if (!legacyFreeze) hash.update('\n---\n').update(JSON.stringify(manifest.steeringNotes ?? []));
     return hash.digest('hex');
 }

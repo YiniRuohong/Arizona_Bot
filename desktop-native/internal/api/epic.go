@@ -7,14 +7,15 @@ import (
 
 // CVIndEpicCheck is one recorded deterministic verification check.
 type CVIndEpicCheck struct {
-	Name       string `json:"name"`
-	Command    string `json:"command,omitempty"`
-	Passed     bool   `json:"passed"`
-	ExitCode   int    `json:"exitCode,omitempty"`
-	DurationMs int    `json:"durationMs,omitempty"`
-	Summary    string `json:"summary,omitempty"`
-	RecordedAt string `json:"recordedAt,omitempty"`
-	TaskID     string `json:"taskId,omitempty"`
+	Value      *float64 `json:"value"`
+	Name       string   `json:"name"`
+	Command    string   `json:"command,omitempty"`
+	Passed     bool     `json:"passed"`
+	ExitCode   int      `json:"exitCode,omitempty"`
+	DurationMs int      `json:"durationMs,omitempty"`
+	Summary    string   `json:"summary,omitempty"`
+	RecordedAt string   `json:"recordedAt,omitempty"`
+	TaskID     string   `json:"taskId,omitempty"`
 }
 
 // CVIndEpicTask is one task inside an Epic milestone.
@@ -68,25 +69,39 @@ type CVIndEpicSmartStatus struct {
 }
 
 // CVIndEpic is the EpicSnapshot returned by /api/epic and epic_update.
+type CVIndEpicObjective struct {
+	Name     string
+	Operator string
+	Target   float64
+	Unit     string
+}
+
+type CVIndEpicAutomation struct {
+	Objectives []CVIndEpicObjective
+}
+
 type CVIndEpic struct {
-	Exists        bool                 `json:"exists"`
-	WorkspacePath string               `json:"workspacePath"`
-	OwnerThreadID string               `json:"ownerThreadId,omitempty"`
-	ID            string               `json:"id,omitempty"`
-	Revision      int                  `json:"revision,omitempty"`
-	Title         string               `json:"title,omitempty"`
-	Goal          string               `json:"goal,omitempty"`
-	Phase         string               `json:"phase"` // freeze | build | verify | converge | completed
-	Paused        bool                 `json:"paused"`
-	PauseReason   string               `json:"pauseReason,omitempty"`
-	SpecHash      string               `json:"specHash,omitempty"`
-	NanoRules     []string             `json:"nanoRules"`
-	SteeringNotes []string             `json:"steeringNotes"`
-	Milestones    []CVIndEpicMilestone `json:"milestones"`
-	Progress      CVIndEpicProgress    `json:"progress"`
-	SmartStatus   CVIndEpicSmartStatus `json:"smartStatus"`
-	LastCheck     *CVIndEpicCheck      `json:"lastCheck,omitempty"`
-	UpdatedAt     string               `json:"updatedAt,omitempty"`
+	Automation      *CVIndEpicAutomation
+	Evaluations     int
+	BaselineResults []CVIndEpicCheck
+	Exists          bool                 `json:"exists"`
+	WorkspacePath   string               `json:"workspacePath"`
+	OwnerThreadID   string               `json:"ownerThreadId,omitempty"`
+	ID              string               `json:"id,omitempty"`
+	Revision        int                  `json:"revision,omitempty"`
+	Title           string               `json:"title,omitempty"`
+	Goal            string               `json:"goal,omitempty"`
+	Phase           string               `json:"phase"` // freeze | build | verify | converge | completed
+	Paused          bool                 `json:"paused"`
+	PauseReason     string               `json:"pauseReason,omitempty"`
+	SpecHash        string               `json:"specHash,omitempty"`
+	NanoRules       []string             `json:"nanoRules"`
+	SteeringNotes   []string             `json:"steeringNotes"`
+	Milestones      []CVIndEpicMilestone `json:"milestones"`
+	Progress        CVIndEpicProgress    `json:"progress"`
+	SmartStatus     CVIndEpicSmartStatus `json:"smartStatus"`
+	LastCheck       *CVIndEpicCheck      `json:"lastCheck,omitempty"`
+	UpdatedAt       string               `json:"updatedAt,omitempty"`
 }
 
 // CVIndEpicUpdate is the epic_update WebSocket broadcast payload.

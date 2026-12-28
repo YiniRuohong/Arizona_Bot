@@ -4,6 +4,28 @@ export type EpicTaskStatus = 'pending' | 'ready' | 'in_progress' | 'verifying' |
 
 export type EpicMilestoneStatus = 'pending' | 'ready' | 'in_progress' | 'verifying' | 'done';
 
+export interface EpicObjective {
+    name: string;
+    command: string;
+    taskId: string;
+    operator: '>=' | '<=' | '=';
+    target: number;
+    unit: string;
+}
+
+export interface EpicAutomation {
+    requestId: string;
+    prompt: string;
+    objectives: EpicObjective[];
+}
+
+export interface EpicControl {
+    role: 'planner' | 'auditor';
+    revision: number;
+    ref: string;
+    n: number;
+}
+
 export interface EpicCheckDef {
     name: string;
     command: string;
@@ -12,6 +34,7 @@ export interface EpicCheckDef {
 export interface EpicCheckResultInput {
     name: string;
     command?: string;
+    value?: number;
     passed: boolean;
     exitCode?: number;
     durationMs?: number;
@@ -95,6 +118,7 @@ export type EpicAmendOp =
     | { op: 'prioritize_task'; taskId: string; priority?: number };
 
 export interface EpicManifest {
+    automation?: EpicAutomation;
     version: 'alma-epic/v1';
     id: string;
     ownerThreadId?: string;
@@ -139,6 +163,8 @@ export interface EpicTaskRuntime {
 }
 
 export interface EpicState {
+    control?: EpicControl;
+    evaluations?: number;
     phase: EpicPhase;
     paused: boolean;
     pauseReason?: string;
@@ -199,6 +225,10 @@ export interface EpicProgress {
 }
 
 export interface EpicSnapshot {
+    automation?: EpicAutomation;
+    control?: EpicControl;
+    evaluations?: number;
+    baselineResults?: EpicCheckRecord[];
     exists: boolean;
     workspacePath: string;
     ownerThreadId?: string;

@@ -55,6 +55,9 @@ export function assignmentBrief(manifest: EpicManifest, task: EpicTaskDef, rt: E
         ? [
               'Independent read-only review of the integrated result. Inspect each acceptance criterion. Do not edit files.',
               'Run relevant checks and return JSON checks (name, command, exitCode, passed, summary) and precise repair instructions for failures.',
+              manifest.automation
+                  ? 'Return ONLY a JSON object {"checks":[{"name":"...","command":"...","exitCode":0,"passed":true,"summary":"observed evidence"}]}. Use actual results. Include milestone checks.'
+                  : '',
               'Milestone checks: ' + JSON.stringify(milestone.verifyGates),
           ]
         : [
@@ -65,6 +68,7 @@ export function assignmentBrief(manifest: EpicManifest, task: EpicTaskDef, rt: E
     return [
         'Workspace: ' + root,
         'Goal: ' + manifest.goal,
+        manifest.automation ? 'Frozen objectives: ' + JSON.stringify(manifest.automation.objectives) : '',
         'Frozen specification: ' + spec,
         'Task contract: ' + JSON.stringify(task),
         'Rules: ' + JSON.stringify(manifest.nanoRules),

@@ -273,6 +273,8 @@ import { serializeForUiPreview, stripPtcInnerCallDetailForModel } from './tools/
 import { ptcStats, useGoPtcStats } from './tools/ptcStats';
 import { setTodoChangeCallback, setCurrentThreadId, type TodoState, writeTodos, getTodos, getTodosForThread, mirrorTodoUpdate } from './tools/todoState';
 import * as planWeave from './plan-weave';
+import { EpicRunner } from './epic/runner';
+import { beginEpic, findEpicRoot, type EpicSpawn } from './epic/core';
 import { registerEpicRoutes } from './epic/routes';
 import { buildEpicTurnContext } from './epic/prompt';
 import { registerReferenceRoutes } from './references/api';
@@ -4339,6 +4341,7 @@ async function ctFinishHold(turn: { messages: unknown[]; turnId?: unknown }): Pr
 const THREAD_TITLE_FOLLOW_TURNS = 4;
 
 export class APIServer {
+    private epicRunner?: EpicRunner;
     private app: express.Application;
     private readonly cloudBrowsers: CloudBrowsers;
     private readonly remoteCdpNode = new RemoteCdpNodeManager();
@@ -10103,13 +10106,24 @@ Write it in the same language as the user's message (or the agent's reply if the
             tell: (ref, text) => leads!.tellRef(ref, text),
         };
         // Epic — long-running 4-phase engineering orchestrator (driven by `alma epic` CLI & `/epic` skill)
-        registerEpicRoutes(this.app, {
-            spawn: request => {
-                const parent = databaseService.getThreadById(request.lead.slice('alma:'.length));
-                if (!parent) throw new Error('Epic owner thread no longer exists');
-                const projectId = parent.enableArtifacts && parent.artifactWorkspaceId ? parent.artifactWorkspaceId : parent.workspaceId;
-                return leadApi.leadSpawn({ ...request, model: parent.model, projectId });
+        const spawnEpic: EpicSpawn = request => {
+            const parent = databaseService.getThreadById(request.lead.slice('alma:'.length));
+            if (!parent) throw new Error('Epic owner thread no longer exists');
+            const projectId = parent.enableArtifacts && parent.artifactWorkspaceId ? parent.artifactWorkspaceId : parent.workspaceId;
+            return leadApi.leadSpawn({ ...request, model: parent.model, projectId });
+        };
+        this.epicRunner = new EpicRunner({
+            registry: path.join(app.getPath('userData'), 'epic-runs'),
+            spawn: spawnEpic,
+            status: ref => {
+                const child = databaseService.getThreadById(ref.slice('alma:'.length));
+                return child ? this.threadRunStatusOf(child, { includeReply: true, ignoreShells: false }) : null;
             },
+            publish: snapshot => this.broadcastThreadSync('epic_update', { threadId: snapshot.ownerThreadId, workspacePath: snapshot.workspacePath, snapshot }),
+        });
+        registerEpicRoutes(this.app, {
+            spawn: spawnEpic,
+            resume: snapshot => this.epicRunner?.wake(snapshot),
             resolveThreadWorkspaceDir: threadId => this.threadWorkspaceDir(threadId),
             broadcast: (type, data) => this.broadcastThreadSync(type, data),
         });
@@ -29146,6 +29160,21 @@ ${memoryList}`;
         const lastUserMessageForAnalysis = analysisLastUserMsgIndex >= 0 ? turn.messages[turn.messages.length - 1 - analysisLastUserMsgIndex] : undefined;
         // The typed text, as written (used for exact matches such as `[id:N]`).
         const rawUserTextForAnalysis = lastUserMessageForAnalysis ? this.extractTextFromUIMessage(lastUserMessageForAnalysis) : '';
+        let epicActivationError = '';
+        if (threadId && this.epicRunner && opts?.source !== 'lead-report' && lastUserMessageForAnalysis && userNamedSkill(threadId, { id: '', name: 'epic' })) {
+            const workspace = this.threadWorkspaceDir(threadId);
+            const request = buildAnalysisInputText(lastUserMessageForAnalysis).replace(/^(?:\/(?:skills:)?epic\b|<epic>)/i, '').trim();
+            const isChild = databaseService.getThreadById(threadId)?.metadata?.leadParentId;
+            if (workspace && request && !isChild) {
+                try {
+                    const snapshot = beginEpic(findEpicRoot(workspace) ?? workspace, threadId, lastUserMessageForAnalysis.id, request);
+                    this.broadcastThreadSync('epic_update', { threadId, workspacePath: snapshot.workspacePath, snapshot });
+                    this.epicRunner.wake(snapshot);
+                } catch (error) {
+                    epicActivationError = String(error);
+                }
+            }
+        }
         // The routing view: typed text plus excerpts of pasted/attached text,
         // bounded. A paste that arrives as a text attachment (Discord's
         // message.txt, web/iOS data URLs) must not look like an empty
@@ -30853,7 +30882,7 @@ ${memoryList}`;
         // steering notes, nano rules, rework failures, parallel wave) on every turn
         // of an active epic thread. Returns '' for all non-epic turns.
         try {
-            const epicCtx = buildEpicTurnContext({
+            const epicCtx = epicActivationError ? 'Epic could not start. Report this blocker: ' + epicActivationError : buildEpicTurnContext({
                 threadId,
                 workspaceDir: this.threadWorkspaceDir(threadId),
                 userInvokedEpic: userNamedSkill(threadId, { id: '', name: 'epic' }),
@@ -37128,6 +37157,7 @@ ${memoryList}`;
                 // a restart — that persistence is most of why they exist here
                 // rather than dying with a terminal session.
                 this.restoreLoops();
+                this.epicRunner?.restore(id => this.threadWorkspaceDir(id));
                 this.restoreScheduledSends();
                 this.setupWebSocket();
 

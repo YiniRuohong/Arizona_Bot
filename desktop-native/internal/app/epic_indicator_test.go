@@ -202,3 +202,35 @@ func TestEpicIndicatorAnimatedActiveAndCompletedStates(t *testing.T) {
 	ep.SmartStatus = api.CVIndEpicSmartStatus{Kind: "completed", Headline: "Converged — all checks green"}
 	tt.Frame()
 }
+
+func TestEpicIndicatorAutomaticMeasurement(t *testing.T) {
+	ep := &api.CVIndEpic{Exists: true, Phase: "freeze", Title: "Goal", Automation: &api.CVIndEpicAutomation{}}
+	a := &App{}
+	th := a.cvIndThread("auto")
+	th.epic = ep
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.cvEpicIndicator(c, theme.Dark(), "auto", th, false)
+	}, 520, 640)
+	tt.Frame()
+	if epicProgressFraction(ep) != 0 {
+		t.Fatal("unmeasured plan received credit")
+	}
+	ep.Phase = "converge"
+	ep.Progress = api.CVIndEpicProgress{Total: 2, Done: 2}
+	obj := api.CVIndEpicObjective{Name: "Latency", Operator: "<=", Target: 50, Unit: "ms"}
+	ep.Automation.Objectives = []api.CVIndEpicObjective{obj}
+	value := 65.5
+	ep.BaselineResults = []api.CVIndEpicCheck{{Name: obj.Name, Value: &value}}
+	tt.Frame()
+	if epicProgressFraction(ep) >= 1 || !th.epicOpen {
+		t.Fatal("premature completion")
+	}
+	if label, ok := epicMetricLabel(obj, ep.BaselineResults); ok || label != "Latency   65.5 / <= 50 ms" {
+		t.Fatal(label)
+	}
+	ep.Phase = "completed"
+	tt.Frame()
+	if epicProgressFraction(ep) != 1 {
+		t.Fatal("missing final credit")
+	}
+}
