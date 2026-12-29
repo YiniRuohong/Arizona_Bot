@@ -68,6 +68,8 @@ type cvIndT struct {
 	epic           *api.CVIndEpic
 	epicAt         int64
 	epicBusy       bool
+	epicError      string
+	epicWatch      bool
 	epicAct        bool
 	epicSteerOpen  bool
 	epicSteerFocus bool
@@ -166,6 +168,34 @@ func (a *App) cvIndMount(id string, t *cvIndT) {
 	a.cvBannerFetch(id)
 }
 
+func (t *cvIndT) applyEpic(ep *api.CVIndEpic) {
+	if ep != nil && t.epic != nil && ep.Exists && ep.UpdatedAt != "" && ep.UpdatedAt < t.epic.UpdatedAt {
+		return
+	}
+	if ep == nil || t.epic == nil || ep.ID != t.epic.ID {
+		t.epicSeen, t.epicSteerOpen = false, false
+		t.epicSteerDraft = ""
+	}
+	t.epic, t.epicAt, t.epicError = ep, nowMs(), ""
+}
+
+// Paint-only animations do not rebuild the view. Wake the visible card to
+// recover missed WebSocket events, including a lost completion event.
+func (a *App) cvEpicWatch(id string, t *cvIndT) {
+	if a.client == nil || t.epicWatch {
+		return
+	}
+	t.epicWatch = true
+	time.AfterFunc(5*time.Second, func() {
+		a.update(func() {
+			t.epicWatch = false
+			if t.epic != nil && t.epic.Exists && t.epic.Phase != "completed" && nowMs()-t.epicAt >= 15000 {
+				a.cvIndFetchEpic(id, true)
+			}
+		})
+	})
+}
+
 func (a *App) cvIndFetchEpic(id string, force bool) {
 	t := a.cvIndThread(id)
 	if t.epicBusy || (!force && t.epicAt > 0 && nowMs()-t.epicAt < cvIndPlanDedupe.Milliseconds()) {
@@ -177,10 +207,16 @@ func (a *App) cvIndFetchEpic(id string, force bool) {
 		ep, err := a.client.CVIndEpic(a.ctx, id)
 		a.update(func() {
 			t.epicBusy = false
-			if t.epic != before || err != nil {
+			if t.epic != before {
 				return
 			}
-			t.epic, t.epicAt = ep, nowMs()
+			if err != nil {
+				if t.epic != nil {
+					t.epicError = err.Error()
+				}
+				return
+			}
+			t.applyEpic(ep)
 		})
 	}()
 }

@@ -32,6 +32,16 @@ export function claimableTasks(manifest: EpicManifest, state: EpicState, manual:
         });
 }
 
+export function activeWorkers(rt: EpicTaskRuntime): number {
+    const job = rt.assignment;
+    if (!job) return workerCount(rt);
+    if (awaitingReview(rt)) return 0;
+    const trial = job.trial;
+    if (!trial) return Number(!!job.ref);
+    if (trial.stage !== 'building') return Number(!!trial.judge);
+    return Math.max(0, Number(!!job.ref) + Number(!!trial.sibling) - (trial.finished?.length ?? 0));
+}
+
 export function workerCount(rt: EpicTaskRuntime): number {
     if (rt.status === 'in_progress') return rt.assignment?.trial?.stage === 'building' ? 2 : 1;
     return Number(rt.status === 'verifying' && !awaitingReview(rt));
@@ -59,10 +69,11 @@ export function assignmentBrief(manifest: EpicManifest, task: EpicTaskDef, rt: E
     const instructions = awaitingReview(rt)
         ? [
               'Independent read-only review of the integrated result. Inspect each acceptance criterion. Do not edit files.',
-              'Run relevant checks and return JSON checks (name, command, exitCode, passed, summary) and precise repair instructions for failures.',
+              'Run relevant checks with the Bash tool in foreground, exactly one tool call per command, and return JSON checks (name, command, exitCode, passed, summary) and precise repair instructions for failures.',
               manifest.automation
                   ? 'Return ONLY a JSON object {"checks":[{"name":"...","command":"...","exitCode":0,"passed":true,"summary":"observed evidence"}]}. Use actual results. Include milestone checks.'
                   : '',
+              rt.lastFailure ? 'Previous findings: ' + rt.lastFailure : '',
               'Milestone checks: ' + JSON.stringify(milestone.verifyGates),
           ]
         : [

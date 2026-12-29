@@ -11,6 +11,33 @@ import (
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
+func TestEpicAutomaticProgress(t *testing.T) {
+	state := &cvIndT{}
+	var ep api.CVIndEpic
+	if err := json.Unmarshal([]byte(`{"id":"new","exists":true,"updatedAt":"2026-12-02T00:00:00Z","automation":{},"phase":"build","progress":{"total":1},"milestones":[{"tasks":[{"status":"in_progress","assignment":{"trial":{"stage":"building","finished":["A"]}}}]}]}`), &ep); err != nil {
+		t.Fatal(err)
+	}
+	state.applyEpic(&ep)
+	state.applyEpic(&api.CVIndEpic{ID: "old", Exists: true, UpdatedAt: "2026-12-01T00:00:00Z"})
+	if state.epic != &ep {
+		t.Fatal("a delayed event replaced the new Epic")
+	}
+	task := &ep.Milestones[0].Tasks[0]
+	building := epicProgressFraction(&ep)
+	trial := task.Assignment.Trial
+	trial.Stage = "voting"
+	trial.Votes = append(trial.Votes, struct{ Choice string }{Choice: "B"})
+	voting := epicProgressFraction(&ep)
+	task.Status = "verifying"
+	review := epicProgressFraction(&ep)
+	task.Status, ep.Progress.Done, ep.Phase = "done", 1, "converge"
+	audit := epicProgressFraction(&ep)
+	ep.Phase = "completed"
+	if !(0 < building && building < voting && voting < review && review < audit && audit < 1 && epicProgressFraction(&ep) == 1) {
+		t.Fatalf("incorrect progress: %v %v %v %v", building, voting, review, audit)
+	}
+}
+
 func TestEpicIndicatorCrossThreadIsolation(t *testing.T) {
 	a := &App{}
 	payload, _ := json.Marshal(map[string]any{

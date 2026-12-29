@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
+import Database from 'better-sqlite3';
 import * as path from 'node:path';
-import { advanceTrial } from './trial';
+import { advanceTrial, discardTrial } from './trial';
 import { digest, inventory } from './candidates';
 import * as epic from './core';
 import type { EpicCheckResultInput, EpicInitInput, EpicObjective, EpicSnapshot } from './types';
@@ -21,6 +22,7 @@ function brief(snap: EpicSnapshot): string {
         'Workspace: ' + snap.workspacePath,
         'User request: ' + snap.automation!.prompt,
         'Steering: ' + JSON.stringify(snap.steeringNotes),
+        snap.retry ? 'Correct the previous attempt: ' + snap.retry.reason : '',
         ...(plan
             ? [
                   'Inspect the workspace. Translate every requirement into an observable outcome. Preserve explicit thresholds. For qualitative requirements count passing concrete acceptance cases. Never measure effort or number of edits.',
@@ -35,10 +37,11 @@ function brief(snap: EpicSnapshot): string {
     ].join('\n');
 }
 
-export function measuredChecks(checks: EpicCheckResultInput[], parts: unknown[]) {
-    const results = new Map<string, { stdout: string; exitCode: number }>();
+export function measuredChecks(checks: EpicCheckResultInput[], parts: unknown[], numeric = true, workspace?: string) {
+    type Receipt = { stdout: string; exitCode: number; timedOut?: boolean; stdoutComplete?: boolean; cwd?: string; stderr?: string };
+    const results = new Map<string, Receipt>();
     for (const raw of parts) {
-        const p = raw as { type?: string; toolName?: string; input?: { command?: string }; output?: { stdout: string; exitCode: number }; state?: string };
+        const p = raw as { type?: string; toolName?: string; input?: { command?: string }; output?: Receipt; state?: string };
         if (
             (p?.type === 'tool-Bash' || (p?.type === 'dynamic-tool' && p.toolName === 'Bash')) &&
             p.state === 'output-available' &&
@@ -48,16 +51,20 @@ export function measuredChecks(checks: EpicCheckResultInput[], parts: unknown[])
             results.set(p.input.command, p.output);
     }
     return checks.map(check => {
-        const result = results.get(check.command ?? '');
+        if (!check || typeof check.command !== 'string' || (!numeric && typeof check.passed !== 'boolean'))
+            throw new Error('Expected a JSON report with command and verdict');
+        const result = results.get(check.command);
         if (!result || !Number.isInteger(result.exitCode) || typeof result.stdout !== 'string') throw new Error('Missing Bash receipt: ' + check.command);
+        if (result.timedOut || (numeric && result.stdoutComplete === false)) throw new Error('Incomplete Bash receipt: ' + check.command);
+        if (workspace && result.cwd && fs.realpathSync(workspace) !== fs.realpathSync(result.cwd)) throw new Error('Wrong Bash workspace: ' + check.command);
         const output = result.stdout.trim();
-        if (result.exitCode === 0 && (!output || !Number.isFinite(Number(output)))) throw new Error('Expected numeric stdout: ' + check.command);
+        if (numeric && result.exitCode === 0 && (!output || !Number.isFinite(Number(output)))) throw new Error('Expected numeric stdout: ' + check.command);
         return {
             ...check,
-            value: result.exitCode ? 0 : Number(output),
+            value: numeric ? (result.exitCode ? 0 : Number(output)) : undefined,
             exitCode: result.exitCode,
-            passed: result.exitCode === 0,
-            summary: 'Bash: ' + output.slice(0, 250) + ' ' + check.summary,
+            passed: result.exitCode === 0 && (numeric || check.passed === true),
+            summary: 'Bash: ' + (output || result.stderr || '').slice(0, 250) + ' ' + check.summary,
         };
     });
 }
@@ -77,39 +84,20 @@ function decode<T>(text: string): T {
 // One serial scheduler per workspace. Child generation runs independently of the owner turn.
 export class EpicRunner {
     private readonly running = new Set<string>();
-    private readonly leases = new Map<string, ReturnType<typeof setInterval>>();
+    private readonly pending = new Set<string>();
 
-    // One local profile may be opened by two server processes. A live PID owns the
-    // lease even during a long filesystem operation. A dead PID can be reclaimed.
-    private acquire(file: string): boolean {
-        const lock = file + '.lease';
-        if (fs.existsSync(lock)) {
-            const pid = Number(fs.readFileSync(lock, 'utf8'));
-            if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-            try {
-                process.kill(pid, 0);
-                return false;
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false;
-            }
-            fs.rmSync(lock, { force: true });
-        }
+    // A dedicated SQLite file per workspace lets the OS release the scheduler
+    // lock on process death. Never lock the application's database during a run.
+    private acquire(root: string): Database.Database | undefined {
+        const file = path.join(this.host.registry!, digest(fs.realpathSync(root)) + '.lock');
+        const lease = new Database(file, { timeout: 0 });
         try {
-            fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+            lease.exec('BEGIN IMMEDIATE');
+            return lease;
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
-            throw error;
+            lease.close();
+            if ((error as { code?: string }).code !== 'SQLITE_BUSY') throw error;
         }
-        this.leases.set(
-            file,
-            setInterval(() => {
-                const now = new Date();
-                fs.utimes(lock, now, now, error => {
-                    if (error) console.warn('[Epic] heartbeat', error);
-                });
-            }, 10000).unref()
-        );
-        return true;
     }
     constructor(private readonly host: Host) {}
 
@@ -135,34 +123,71 @@ export class EpicRunner {
 
     wake(snap: EpicSnapshot): void {
         if (!snap.automation || snap.paused || snap.phase === 'completed' || this.running.has(snap.workspacePath)) return;
+        let lease: Database.Database | undefined;
         if (this.host.registry) {
             fs.mkdirSync(this.host.registry, { recursive: true });
             const file = path.join(this.host.registry, encodeURIComponent(snap.id!) + '.json');
-            if (!this.acquire(file)) return;
-            epic.writeJsonAtomic(file, { id: snap.id, owner: snap.ownerThreadId, root: snap.workspacePath });
+            lease = this.acquire(snap.workspacePath);
+            if (!lease) {
+                if (this.pending.has(file)) return;
+                this.pending.add(file);
+                setTimeout(() => {
+                    this.pending.delete(file);
+                    const live = epic.getEpicSnapshot(snap.workspacePath);
+                    if (live.id === snap.id) this.wake(live);
+                }, 10000).unref();
+                return;
+            }
+            try {
+                epic.writeJsonAtomic(file, { id: snap.id, owner: snap.ownerThreadId, root: snap.workspacePath });
+            } catch (error) {
+                lease.close();
+                throw error;
+            }
         }
         this.running.add(snap.workspacePath);
-        void this.loop(snap.workspacePath, snap.id!).catch(error => console.error('[Epic] scheduler stopped', error));
+        void this.loop(snap.workspacePath, snap.id!)
+            .finally(() => lease?.close())
+            .catch(error => console.error('[Epic] scheduler stopped', error));
     }
 
     private async loop(root: string, id: string) {
+        let lastPublished = Date.now();
         try {
             for (;;) {
                 const snap = epic.getEpicSnapshot(root);
                 if (snap.id !== id || snap.paused || snap.phase === 'completed') return;
                 try {
                     await this.step(snap);
+                    if (snap.retry) {
+                        const next = epic.getEpicSnapshot(root);
+                        if (next.id === id && (next.phase !== snap.phase || (snap.control && !next.control) || next.progress.done > snap.progress.done))
+                            epic.recordEpicRetry(root);
+                    }
                 } catch (error) {
                     const live = epic.getEpicSnapshot(root);
                     if (live.id !== id || live.paused || live.phase === 'completed') return;
                     if (
-                        (error instanceof SyntaxError && !live.milestones.some(m => m.tasks.some(t => t.assignment?.trial?.judge))) ||
-                        /Expected a JSON report|Define measurable objectives|Missing Bash receipt|Files changed during audit|Submitted files changed/.test(
+                        error instanceof SyntaxError ||
+                        (error instanceof epic.EpicError && error.statusCode === 400) ||
+                        /Invalid ballot|Expected a JSON report|Bash receipt|Wrong Bash workspace|Expected numeric stdout|Missing measurement|Expected exactly one result|Missing required check|Verification requires|Files changed during audit|Submitted (files|report) changed|the last message got no reply|missing child|ECONNRESET|ETIMEDOUT|rate limit|HTTP (429|50[234])|Undeclared write/i.test(
                             String(error)
                         )
                     ) {
-                        this.host.publish(live);
-                        await new Promise<void>(resolve => setTimeout(resolve, 3000).unref());
+                        epic.recordEpicRetry(root, String(error));
+                        this.host.publish(epic.getEpicSnapshot(root));
+                        const delay = Math.min(60000, 3000 * 2 ** Math.min(5, live.retry?.count ?? 0));
+                        const until = Date.now() + delay;
+                        while (Date.now() < until) {
+                            await new Promise<void>(resolve => setTimeout(resolve, Math.min(2000, until - Date.now())).unref());
+                            const current = epic.getEpicSnapshot(root);
+                            if (current.id !== id || current.paused || current.phase === 'completed') return;
+                            if (current.revision !== live.revision) break;
+                            if (Date.now() - lastPublished >= 10000) {
+                                this.host.publish(current);
+                                lastPublished = Date.now();
+                            }
+                        }
                         continue;
                     }
                     this.host.publish(epic.pauseEpic(root, String(error)));
@@ -170,7 +195,15 @@ export class EpicRunner {
                 }
                 const live = epic.getEpicSnapshot(root);
                 if (live.id !== id) return;
-                if (live.updatedAt !== snap.updatedAt || live.phase !== snap.phase || live.control?.ref !== snap.control?.ref) this.host.publish(live);
+                if (
+                    live.updatedAt !== snap.updatedAt ||
+                    live.phase !== snap.phase ||
+                    live.control?.ref !== snap.control?.ref ||
+                    Date.now() - lastPublished >= 10000
+                ) {
+                    this.host.publish(live);
+                    lastPublished = Date.now();
+                }
                 if (live.paused || live.phase === 'completed') return;
                 await new Promise<void>(resolve => setTimeout(resolve, 2000).unref());
             }
@@ -179,12 +212,9 @@ export class EpicRunner {
             const live = epic.getEpicSnapshot(root);
             if (this.host.registry) {
                 const file = path.join(this.host.registry, encodeURIComponent(id) + '.json');
-                clearInterval(this.leases.get(file));
-                this.leases.delete(file);
                 if (live.paused || live.phase === 'completed' || live.id !== id) fs.rmSync(file, { force: true });
-                fs.rmSync(file + '.lease', { force: true });
             }
-            if (live.id && live.id !== id) this.wake(live);
+            if (live.id && live.id !== id) setImmediate(() => this.wake(live));
         }
     }
 
@@ -207,11 +237,21 @@ export class EpicRunner {
                     epic.setEpicControl(root);
                     return;
                 }
-                if (snap.control.role === 'planner') epic.acceptEpicPlan(root, decode<EpicInitInput & { objectives: EpicObjective[] }>(reply));
-                else {
+                if (snap.control.role === 'planner') {
+                    const plan = decode<EpicInitInput & { objectives: EpicObjective[] }>(reply);
+                    if (
+                        this.host.registry &&
+                        Array.isArray(plan.milestones) &&
+                        plan.milestones.some(m => Array.isArray(m?.tasks) && m.tasks.some(t => !Array.isArray(t?.writes)))
+                    ) {
+                        throw new epic.EpicError('Every task must declare explicit writes, [] only for read-only tasks');
+                    }
+                    epic.acceptEpicPlan(root, plan);
+                } else {
                     if (snap.control.fingerprint && fingerprint(snap) !== snap.control.fingerprint) throw new Error('Files changed during audit');
                     const { checks } = decode<{ checks: EpicCheckResultInput[] }>(reply);
-                    epic.convergeEpic(root, this.host.parts ? measuredChecks(checks, this.host.parts(snap.control.ref)) : checks);
+                    if (!Array.isArray(checks)) throw new Error('Expected a JSON report with checks');
+                    epic.convergeEpic(root, this.host.parts ? measuredChecks(checks, this.host.parts(snap.control.ref), true, root) : checks);
                 }
             } catch (error) {
                 epic.setEpicControl(root);
@@ -235,19 +275,26 @@ export class EpicRunner {
         for (const task of snap.milestones.flatMap(m => m.tasks)) {
             const job = task.assignment;
             if (!job || (task.status === 'verifying' && job.role === 'builder')) continue;
+            // A sibling launch or directory cleanup may have yielded to pause/steer.
+            const latest = epic.getEpicSnapshot(root);
+            if (latest.id !== snap.id || latest.paused || latest.revision !== snap.revision) return;
             if (job.trial && this.host.registry) {
                 try {
                     await advanceTrial(snap, task, this.host.registry, this.host.spawn, ref => this.reply(ref), this.host.release);
                 } catch (error) {
-                    if (job.trial.judge && (error instanceof SyntaxError || /Invalid ballot/.test(String(error)))) {
+                    if (
+                        job.trial.judge &&
+                        (error instanceof SyntaxError || /Invalid ballot/.test(String(error)) || String(error).includes(job.trial.judge.ref + ':'))
+                    ) {
                         job.trial.judge = undefined;
                         epic.saveTrial(root, task.id, job, 'Retry vote');
-                        return;
+                        throw error;
                     }
-                    if (/Undeclared write|Evidence changed|Owner files changed|Stale candidate/.test(String(error))) {
-                        epic.resetFailedAssignment(root, task.id, job.attempt, String(error));
-                        if (!/Undeclared write/.test(String(error))) return;
-                    }
+                    const refs = [job.ref, job.trial.sibling?.ref, job.trial.judge?.ref];
+                    if (refs.some(ref => ref && this.host.status(ref)?.state === 'running')) continue;
+                    epic.resetFailedAssignment(root, task.id, job.attempt, String(error));
+                    await discardTrial(this.host.registry, job.attempt, this.host.release);
+                    if (/Evidence changed|Owner files changed|Stale candidate|Concurrent edit|Workspace changed during capture/.test(String(error))) return;
                     throw error;
                 }
                 continue;
@@ -264,17 +311,22 @@ export class EpicRunner {
                     continue;
                 }
                 if (job.role === 'builder') epic.submitEpicTask(root, task.id, reply, job.attempt);
-                else epic.verifyEpicTask(root, task.id, decode<{ checks: EpicCheckResultInput[] }>(reply).checks, job.attempt);
+                else {
+                    const { checks } = decode<{ checks: EpicCheckResultInput[] }>(reply);
+                    if (!Array.isArray(checks)) throw new Error('Expected a JSON report with checks');
+                    epic.verifyEpicTask(root, task.id, this.host.parts ? measuredChecks(checks, this.host.parts(job.ref), false, root) : checks, job.attempt);
+                }
             } catch (error) {
                 epic.resetFailedAssignment(root, task.id, job.attempt, String(error));
                 throw error;
             }
         }
         const current = epic.getEpicSnapshot(root);
+        if (current.paused || current.id !== snap.id || current.revision !== snap.revision) return;
         if (current.nextWave?.length) {
             const result = await epic.dispatchEpic(root, owner, this.host.spawn, 3, this.host.registry);
             if (result.errors.length) throw new Error(result.errors.join('; '));
-        } else if (!current.progress.activeWorkers && current.phase !== 'converge') {
+        } else if (!current.progress.inProgress && !current.progress.verifying && current.phase !== 'converge') {
             throw new Error('No dispatchable jobs. Inspect dependencies and manual tasks.');
         }
     }

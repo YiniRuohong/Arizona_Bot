@@ -6723,6 +6723,7 @@ Environment:
             }
             const phaseLabel = snap.paused ? `${snap.phase} (PAUSED)` : snap.phase;
             console.log(`EPIC · ${snap.title} [${phaseLabel}] (${snap.progress.done}/${snap.progress.total})`);
+            if (snap.retry) console.log('  Retry #' + snap.retry.count + ': ' + snap.retry.reason);
             if (snap.smartStatus?.headline) {
                 console.log(`  Status: ${snap.smartStatus.headline}${snap.smartStatus.detail ? ` — ${snap.smartStatus.detail}` : ''}`);
             }
@@ -6737,7 +6738,10 @@ Environment:
                 console.log(`\n  [${m.status}] ${m.id} · ${m.title} (${m.done}/${m.total})`);
                 for (const t of m.tasks || []) {
                     const trial = t.assignment?.trial;
-                    if (trial && t.status === 'in_progress') console.log('    ' + t.id + ' · ' + trial.stage + ' · A/B · ' + trial.votes.length + '/3 votes');
+                    if (trial && t.status === 'in_progress') {
+                        const status = trial.stage === 'building' ? (trial.finished?.length || 0) + '/2 submitted' : trial.votes.length + '/3 votes';
+                        console.log('    ' + t.id + ' · ' + trial.stage + ' · ' + status);
+                    }
                     const icon =
                         t.status === 'done' ? '✓' :
                         t.status === 'in_progress' ? '●' :

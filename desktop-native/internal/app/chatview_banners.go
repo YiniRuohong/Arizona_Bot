@@ -83,7 +83,7 @@ func (a *App) cvIndOnEvent(ev api.Event) {
 			return
 		}
 		t := a.cvIndThread(d.ThreadID)
-		t.epic, t.epicAt = d.Snapshot, nowMs()
+		t.applyEpic(d.Snapshot)
 	case "recipe_ready":
 		var d struct {
 			ThreadID string              `json:"threadId"`

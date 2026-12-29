@@ -4,6 +4,12 @@ import { randomInt } from 'node:crypto';
 import * as epic from './core';
 import { digest, inspect, inventory, prepare, promote, trialDir } from './candidates';
 
+export async function discardTrial(registry: string, attempt: string, release?: (folder: string) => void) {
+    const dir = trialDir(registry, attempt);
+    for (const label of ['A', 'B', 'base']) release?.(path.join(dir, label));
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 });
+}
+
 export async function advanceTrial(
     snap: epic.EpicSnapshot,
     task: epic.EpicSnapshotTask,
@@ -31,13 +37,9 @@ export async function advanceTrial(
     }
     const { before, revision, owner } = JSON.parse(fs.readFileSync(record, 'utf8'));
     if (owner !== root || revision !== job.revision) throw new Error('Mismatched trial receipt');
-    const cleanup = () => {
-        for (const label of ['A', 'B', 'base']) release?.(path.join(dir, label));
-        fs.rmSync(dir, { recursive: true, force: true });
-    };
     if (snap.revision !== revision) {
         for (const ref of [job.ref, trial.sibling?.ref, trial.judge?.ref]) if (ref && !reply(ref)) return;
-        cleanup();
+        await discardTrial(registry, job.attempt, release);
         epic.resetFailedAssignment(root, task.id, job.attempt, 'Revision changed during trial');
         return;
     }
@@ -59,7 +61,16 @@ export async function advanceTrial(
         save('A + B');
     }
     const reports = [reply(job.ref!), reply(trial.sibling!.ref)];
-    if (!reports.every(Boolean) || !current()) return;
+    if (!current()) return;
+    if (!reports.every(Boolean)) {
+        const finished = ['A', 'B'].filter((_, i) => reports[i]);
+        if (finished.length !== (trial.finished?.length ?? 0)) {
+            trial.finished = finished;
+            save(finished.join(' + ') + ' ✓');
+        }
+        return;
+    }
+    trial.finished = ['A', 'B'];
     const ballot = trial.judge && reply(trial.judge.ref);
     if (trial.judge && !ballot) return;
     const options = inspect(dir, writes);
@@ -70,7 +81,7 @@ export async function advanceTrial(
     const identical = options[0].hash === options[1].hash;
     if (trial.judge && ballot) {
         const vote = JSON.parse(ballot.slice(ballot.indexOf('{'), ballot.lastIndexOf('}') + 1));
-        if (vote.receipt !== receipt || !['A', 'B', 'base'].includes(vote.choice) || typeof vote.reason !== 'string' || !vote.reason.trim())
+        if (vote?.receipt !== receipt || !['A', 'B', 'base'].includes(vote.choice) || typeof vote.reason !== 'string' || !vote.reason.trim())
             throw new Error('Invalid ballot or receipt');
         trial.votes.push({ choice: vote.choice, reason: vote.reason, ref: trial.judge.ref });
         trial.judge = undefined;
@@ -109,5 +120,5 @@ export async function advanceTrial(
         save(identical ? 'A = B' : winner);
         epic.submitEpicTask(root, task.id, reports[index]!, job.attempt);
     }
-    cleanup();
+    await discardTrial(registry, job.attempt, release);
 }

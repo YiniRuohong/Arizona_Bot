@@ -10112,7 +10112,7 @@ Write it in the same language as the user's message (or the agent's reply if the
             const projectId = folder
                 ? (databaseService.getWorkspaceByPath(folder, null) ?? databaseService.createWorkspace({ path: folder, name: 'Epic', isTemporary: true, showInList: false })).id
                 : parent.enableArtifacts && parent.artifactWorkspaceId ? parent.artifactWorkspaceId : parent.workspaceId;
-            return leadApi.leadSpawn({ ...job, model: parent.model, projectId });
+            return leadApi.leadSpawn({ ...job, title: '[Epic] ' + job.title, model: parent.model, projectId });
         };
         this.epicRunner = new EpicRunner({
             registry: path.join(app.getPath('userData'), 'epic-runs'),
@@ -28797,7 +28797,7 @@ ${memoryList}`;
             // Auto-worktrees are local-only for now: creating them would need
             // remote mkdir + dependency setup on the host. Remote threads work
             // directly in the project directory.
-            const autoWorktree = !!workspace && !thread.metadata?.leadParentId && !!shouldCreateWorktree && isFirstMessage && !workspace.isWorktree && !workspace.remoteHostId;
+            const autoWorktree = !!workspace && !(thread.metadata?.leadParentId && thread.title?.startsWith('[Epic] ')) && !!shouldCreateWorktree && isFirstMessage && !workspace.isWorktree && !workspace.remoteHostId;
             // Turn begin S3: Go makes it when it can (go-worktree.ts).
             const goWorktree =
                 autoWorktree && workspace

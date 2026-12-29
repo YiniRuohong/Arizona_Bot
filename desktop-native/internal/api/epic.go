@@ -32,8 +32,9 @@ type CVIndEpicTask struct {
 	SkipReason      string   `json:"skipReason,omitempty"`
 	Assignment      *struct {
 		Trial *struct {
-			Stage string                    `json:"stage"`
-			Votes []struct{ Choice string } `json:"votes"`
+			Finished []string                  `json:"finished"`
+			Stage    string                    `json:"stage"`
+			Votes    []struct{ Choice string } `json:"votes"`
 		} `json:"trial"`
 	} `json:"assignment"`
 	WorkerLabel   string           `json:"workerLabel,omitempty"`
@@ -87,6 +88,10 @@ type CVIndEpicAutomation struct {
 }
 
 type CVIndEpic struct {
+	Retry *struct {
+		Count  int
+		Reason string
+	} `json:"retry"`
 	Automation      *CVIndEpicAutomation
 	Evaluations     int
 	BaselineResults []CVIndEpicCheck

@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 export type Inventory = Record<string, string>;
-const excluded = new Set(['.git', '.alma', 'node_modules', '.venv', '__pycache__', '.cache']);
+export const excluded = new Set(['.git', '.alma', '.alma-snapshots', 'node_modules', '.venv', '__pycache__', '.cache']);
 export function digest(data: unknown): string {
     return createHash('sha256').update(JSON.stringify(data)).digest('hex');
 }

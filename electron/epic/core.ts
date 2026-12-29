@@ -1,8 +1,8 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { assignmentBrief, claimableTasks, planWave, workerCount } from './scheduler';
-import { inventory } from './candidates';
+import { activeWorkers, assignmentBrief, claimableTasks, planWave, workerCount } from './scheduler';
+import { excluded, inventory } from './candidates';
 import type {
     EpicAssignment,
     EpicAmendOp,
@@ -126,7 +126,7 @@ function normalizeWrites(writes?: string[]): string[] | undefined {
     return writes.map(file => {
         if (typeof file !== 'string' || !file.trim() || /[?*[\]]/.test(file)) throw new EpicError('Expected literal paths in writes');
         const rel = path.posix.normalize(file.trim().replace(/\\/g, '/')).replace(/\/$/, '');
-        if (rel.split('/').some(p => ['.git', '.alma'].includes(p.toLowerCase()))) throw new EpicError('Protected write path');
+        if (rel.split('/').some(p => excluded.has(p.toLowerCase()) || /[:\0]/.test(p))) throw new EpicError('Protected write path');
         if (!rel || /^(\/|[a-z]:|\.\.(\/|$))/i.test(rel)) throw new EpicError('writes must stay in the workspace');
         return rel;
     });
@@ -497,7 +497,7 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
         verifying,
         rework,
         escalated,
-        activeWorkers: Object.values(state.tasks).reduce((n, rt) => n + workerCount(rt), 0) + (state.control ? 1 : 0),
+        activeWorkers: Object.values(state.tasks).reduce((n, rt) => n + activeWorkers(rt), 0) + (state.control ? 1 : 0),
         checksPassed,
         checksFailed,
     };
@@ -506,6 +506,7 @@ function buildSnapshot(rootDir: string, manifest: EpicManifest, state: EpicState
         exists: true,
         automation: manifest.automation,
         control: state.control,
+        retry: state.retry,
         evaluations: state.evaluations,
         baselineResults: state.baselineResults,
         workspacePath: path.resolve(rootDir),
@@ -619,6 +620,14 @@ export function beginEpic(root: string, owner: string, requestId: string, prompt
     return buildSnapshot(root, manifest, state);
 }
 
+export function recordEpicRetry(root: string, message?: string): void {
+    const { state } = loadManifestAndState(root);
+    if (!message && !state.retry) return;
+    state.retry = message ? { reason: message.slice(0, 480), count: (state.retry?.count ?? 0) + 1 } : undefined;
+    state.updatedAt = new Date().toISOString();
+    writeJsonAtomic(statePath(root), state);
+}
+
 export function setEpicControl(root: string, control?: EpicControl): void {
     const { state } = loadManifestAndState(root);
     state.control = control;
@@ -639,6 +648,7 @@ export function acceptEpicPlan(root: string, plan: EpicInitInput & { objectives:
         return { ...checks[i], taskId: o.taskId, operator: o.operator, target: o.target, unit: o.unit.trim() };
     });
     for (const { task } of taskMap.values()) {
+        if (task.writes?.includes('.')) throw new EpicError('Use literal file or directory paths, not .');
         if (task.worktree || !task.acceptance.some(x => x.trim())) throw new EpicError('Expected automatic task with acceptance: ' + task.id);
         state.tasks[task.id] = { status: 'pending', runs: 0, verifyRuns: 0, reworkCycles: 0, lastChecks: [] };
     }
@@ -867,8 +877,6 @@ function checkAttempt(rt: EpicTaskRuntime, attempt: string | undefined, role: 'b
     }
 }
 
-// Fingerprint exact files only. Directory scopes reserve a subtree for scheduling,
-// but never trigger a recursive scan of the project on the server event loop.
 export function trialBrief(root: string, id: string, folder: string) {
     const { manifest, state } = loadManifestAndState(root);
     const task = manifest.milestones.flatMap(m => m.tasks).find(t => t.id === id)!;
@@ -933,6 +941,7 @@ export function submitEpicTask(rootDir: string, taskId: string, report: string, 
     if (!task) throw new EpicError('Unknown task', 404);
     rt.files = fileEvidence(rootDir, task);
     rt.builder = rt.assignment;
+    if (rt.assignment?.trial?.winner === 'B') rt.builder = { ...rt.assignment, ...rt.assignment.trial.sibling };
     rt.reportHash = crypto.createHash('sha256').update(report).digest('hex');
     rt.runs += 1;
     rt.status = 'verifying';
@@ -951,7 +960,7 @@ export function submitEpicTask(rootDir: string, taskId: string, report: string, 
 function evidence(checks: EpicCheckResultInput[], recordedAt: string): EpicCheckRecord[] {
     const defs = validateChecks(checks);
     return checks.map((c, i) => {
-        if (typeof c.passed !== 'boolean' || !Number.isInteger(c.exitCode) || c.passed !== (c.exitCode === 0)) {
+        if (typeof c.passed !== 'boolean' || !Number.isInteger(c.exitCode) || (c.passed && c.exitCode !== 0)) {
             throw new EpicError('Check ' + c.name + ' requires consistent passed and exitCode values');
         }
         if (c.durationMs !== undefined && (!Number.isFinite(c.durationMs) || c.durationMs < 0)) {

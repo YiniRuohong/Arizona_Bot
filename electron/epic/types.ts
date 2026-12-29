@@ -138,6 +138,7 @@ export interface EpicManifest {
 }
 
 export interface EpicTrial {
+    finished?: string[];
     stage: 'building' | 'voting' | 'selected';
     sibling?: { ref: string; n: number };
     judge?: { ref: string; n: number };
@@ -176,6 +177,7 @@ export interface EpicTaskRuntime {
 
 export interface EpicState {
     control?: EpicControl;
+    retry?: { reason: string; count: number };
     evaluations?: number;
     phase: EpicPhase;
     paused: boolean;
@@ -239,6 +241,7 @@ export interface EpicProgress {
 export interface EpicSnapshot {
     automation?: EpicAutomation;
     control?: EpicControl;
+    retry?: { reason: string; count: number };
     evaluations?: number;
     baselineResults?: EpicCheckRecord[];
     exists: boolean;

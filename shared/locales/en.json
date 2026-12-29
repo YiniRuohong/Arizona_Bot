@@ -1006,6 +1006,16 @@
             "play": "Play"
         },
         "epic": {
+            "planning": "Defining measurable targets and planning tasks…",
+            "audit": "Measuring final results…",
+            "round": "Round {{n}}",
+            "syncError": "Status unavailable · retrying",
+            "retry": "Retry {{n}}",
+            "review": "Independent review",
+            "repair": "Repairing",
+            "oneReady": "Candidate {{name}} ready · 1/2",
+            "prepare": "Preparing workspaces…",
+            "met": "All {{n}} targets verified",
             "candidates": "Building two independent candidates…",
             "voting": "Blind review · {{n}}/3 votes",
             "badge": "EPIC",
