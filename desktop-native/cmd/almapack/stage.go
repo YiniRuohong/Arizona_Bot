@@ -435,6 +435,11 @@ func (p *packer) stage() error {
 		installArgs = append(installArgs, "--os="+platform, "--cpu="+arch)
 		installArgs = append(installArgs, "--force") // k2: npm refuses a named dependency of another cpu (whisper's platform package) without it
 		env = append(env, "npm_config_platform="+platform, "npm_config_arch="+arch)
+		if p.goos == "windows" {
+			// node-gyp-build-test otherwise tries to load Windows DLLs on the host.
+			// Check for the target prebuilds after installation instead.
+			env = append(env, "BUFFERUTIL=1", "UTF_8_VALIDATE=1")
+		}
 		if nodeVersion != "" {
 			// m12: prebuild-install picks the ABI of the Node that runs it
 			// (the host's) unless told the target's; better-sqlite3 would
@@ -446,6 +451,15 @@ func (p *packer) stage() error {
 	logf("npm install %s", strings.Join(sortedPairs(deps), " "))
 	if err := command(lib, env, npmBin, npmArgs...); err != nil {
 		return err
+	}
+	if !p.native() && p.goos == "windows" {
+		for _, pkg := range []string{"bufferutil", "utf-8-validate"} {
+			arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[p.goarch]
+			pattern := filepath.Join(lib, "node_modules", pkg, "prebuilds", "win32-"+arch, "*.node")
+			if files, _ := filepath.Glob(pattern); len(files) == 0 {
+				return fmt.Errorf("missing Windows prebuild: %s", pattern)
+			}
+		}
 	}
 	// The install manifest goes; what stays tells Node the worker bundles
 	// are ESM, as in the server package (scripts/build-server-package.ts).
